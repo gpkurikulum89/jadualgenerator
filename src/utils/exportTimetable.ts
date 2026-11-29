@@ -54,10 +54,9 @@ interface SlotCellMeta {
 }
 
 interface TeacherCellMeta {
-  type: 'empty' | 'slot';
+  type: 'empty' | 'rehat' | 'slot';
   classText: string;
   subjectText: string;
-  timeText: string;
   partnerText?: string;
   slotKind?: string;
   isCoTeach?: boolean;
@@ -697,12 +696,28 @@ export function exportTeacherTimetablePDF(
 
     const teacherSlots = timetable.filter((s) => s.teacherIds.includes(teacher.id));
     const maxSlots = Math.max(kp27Periods.length, kssrPeriods.length);
+    const teacherTracks = new Set(
+      teacherSlots.map((s) => {
+        const c = classMap.get(s.classId);
+        return getTrackForCurriculum(c?.defaultCurriculum ?? s.curriculum);
+      })
+    );
+    const primaryPeriods =
+      teacherTracks.size === 1 && teacherTracks.has('KP27')
+        ? kp27Periods
+        : kssrPeriods.length > 0
+        ? kssrPeriods
+        : kp27Periods;
+    const headerPeriods = Array.from({ length: maxSlots }, (_, i) => {
+      return (
+        primaryPeriods[i] ??
+        kssrPeriods[i] ??
+        kp27Periods[i]
+      );
+    }).filter((p): p is PeriodTimeInfo => Boolean(p));
+
     const firstColW = 22;
-    const slotW = (277 - firstColW) / Math.max(1, maxSlots);
-    const slotColStyles: Record<number, { cellWidth: number }> = {};
-    for (let i = 0; i < maxSlots; i++) {
-      slotColStyles[i + 1] = { cellWidth: slotW };
-    }
+    const slotColStyles = buildCompactPeriodWidths(headerPeriods, firstColW, 277);
 
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
@@ -721,8 +736,10 @@ export function exportTeacherTimetablePDF(
     const headRow = [
       'Hari / Slot',
       ...Array.from({ length: maxSlots }, (_, i) => {
-        const lbl = kssrPeriods[i]?.label ?? kp27Periods[i]?.label ?? '';
-        return lbl ? `Slot ${i + 1}\n${lbl}` : `Slot ${i + 1}`;
+        const pInfo = primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i];
+        const lbl = pInfo?.label ?? '';
+        const title = pInfo?.kind === 'rehat' ? 'REHAT' : `Slot ${i + 1}`;
+        return lbl ? `${title}\n${lbl}` : title;
       }),
     ];
 
@@ -734,24 +751,30 @@ export function exportTeacherTimetablePDF(
         const matching = teacherSlots.filter(
           (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
         );
-        if (matching.length === 0) {
+        const isRehatSlot =
+          matching.length === 0 &&
+          (primaryPeriods[pIdx]?.kind === 'rehat' ||
+            kssrPeriods[pIdx]?.kind === 'rehat' ||
+            kp27Periods[pIdx]?.kind === 'rehat');
+
+        if (isRehatSlot) {
+          rowMeta.push({
+            type: 'rehat',
+            classText: '',
+            subjectText: 'REHAT',
+          });
+          row.push('');
+        } else if (matching.length === 0) {
           rowMeta.push({
             type: 'empty',
             classText: '',
             subjectText: '',
-            timeText: '',
           });
           row.push('');
         } else {
           const slot = matching[0];
           const cls = classMap.get(slot.classId);
           const subj = subjectMap.get(slot.subjectId);
-          const track = getTrackForCurriculum(
-            cls?.defaultCurriculum ?? slot.curriculum
-          );
-          const pInfo = (track === 'KP27' ? kp27Periods : kssrPeriods)[
-            slot.periodIndex
-          ];
           const partners = slot.teacherIds
             .filter((id) => id !== teacher.id)
             .map(
@@ -773,7 +796,6 @@ export function exportTeacherTimetablePDF(
               subj?.code ||
               subj?.name ||
               (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || ''),
-            timeText: pInfo?.label ?? '',
             partnerText: partners.length > 0 ? `+${partners.join('/')}` : undefined,
             slotKind: slot.slotKind,
             isCoTeach: Boolean(slot.isCoTeaching),
@@ -818,6 +840,18 @@ export function exportTeacherTimetablePDF(
         ...slotColStyles,
       },
       didParseCell: (data) => {
+        if (data.section === 'head' && data.column.index >= 1) {
+          const pInfo =
+            primaryPeriods[data.column.index - 1] ??
+            kssrPeriods[data.column.index - 1] ??
+            kp27Periods[data.column.index - 1];
+          if (pInfo?.kind === 'rehat') {
+            data.cell.styles.fillColor = getHeaderFillForKind(
+              'rehat',
+              [15, 118, 110]
+            );
+          }
+        }
         if (data.section === 'body' && data.column.index >= 1) {
           data.cell.text = [''];
         }
@@ -828,6 +862,18 @@ export function exportTeacherTimetablePDF(
           if (!meta) return;
           const { x, y, width: w, height: h } = data.cell;
           const centerX = x + w / 2;
+
+          if (meta.type === 'rehat') {
+            doc.setFillColor(254, 243, 199);
+            doc.rect(x, y, w, h, 'F');
+            doc.setDrawColor(203, 213, 225);
+            doc.rect(x, y, w, h, 'S');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.5);
+            doc.setTextColor(146, 64, 14);
+            doc.text('REHAT', centerX, y + h / 2 + 1, { align: 'center' });
+            return;
+          }
 
           if (meta.type === 'empty') {
             doc.setFillColor(255, 255, 255);
@@ -851,35 +897,37 @@ export function exportTeacherTimetablePDF(
           doc.setDrawColor(203, 213, 225);
           doc.rect(x, y, w, h, 'S');
 
-          // Class name top
+          // Class name above, larger centered subject below (no time)
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(6.5);
           doc.setTextColor(71, 85, 105);
-          doc.text(meta.classText, centerX, y + 3.6, {
+          doc.text(meta.classText, centerX, y + h / 2 - 1.8, {
             align: 'center',
             maxWidth: w - 2,
           });
 
-          // Centered larger bold subject abbreviation
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(9.5);
           doc.setTextColor(15, 23, 42);
-          doc.text(meta.subjectText, centerX, y + h / 2 + 1.1, {
-            align: 'center',
-            maxWidth: w - 2,
-          });
+          doc.text(
+            meta.subjectText,
+            centerX,
+            meta.partnerText ? y + h / 2 + 1.8 : y + h / 2 + 2.8,
+            {
+              align: 'center',
+              maxWidth: w - 2,
+            }
+          );
 
-          // Time bottom (+ partner if co-teach)
-          const bottomText = meta.partnerText
-            ? `${meta.timeText} ${meta.partnerText}`
-            : meta.timeText;
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(5.8);
-          doc.setTextColor(100, 116, 139);
-          doc.text(bottomText, centerX, y + h - 1.6, {
-            align: 'center',
-            maxWidth: w - 2,
-          });
+          if (meta.partnerText) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(5.8);
+            doc.setTextColor(67, 56, 202);
+            doc.text(meta.partnerText, centerX, y + h - 1.5, {
+              align: 'center',
+              maxWidth: w - 2,
+            });
+          }
         }
       },
     });
@@ -1064,6 +1112,14 @@ export function exportTimetableExcel(ctx: ExportContext): void {
         const matching = tSlots.filter(
           (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
         );
+        if (
+          matching.length === 0 &&
+          (kssrPeriods[pIdx]?.kind === 'rehat' ||
+            kp27Periods[pIdx]?.kind === 'rehat')
+        ) {
+          row.push('REHAT');
+          continue;
+        }
         row.push(
           matching
             .map((slot) => {

@@ -71,6 +71,18 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
   const teacherSlots = timetable.filter((s) =>
     s.teacherIds.includes(selectedTeacherId)
   );
+  const teacherTracks = new Set(
+    teacherSlots.map((s) => {
+      const c = classMap.get(s.classId);
+      return getTrackForCurriculum(c?.defaultCurriculum ?? s.curriculum);
+    })
+  );
+  const primaryPeriods =
+    teacherTracks.size === 1 && teacherTracks.has('KP27')
+      ? kp27Periods
+      : kssrPeriods.length > 0
+      ? kssrPeriods
+      : kp27Periods;
 
   return (
     <div className="space-y-5">
@@ -82,7 +94,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
               Jadual Individu Guru
             </h2>
             <p className="text-sm text-slate-500">
-              Papar jadual mingguan peribadi setiap guru termasuk masa sebenar kelas KP27 & KSSR/KSSM, slot terkunci dan rakan Co-Teaching.
+              Papar jadual mingguan peribadi setiap guru termasuk waktu REHAT, slot terkunci dan rakan Co-Teaching.
             </p>
           </div>
         </div>
@@ -202,17 +214,34 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                       <th className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px]">
                         Hari / Slot
                       </th>
-                      {Array.from({ length: maxSlots }).map((_, idx) => (
-                        <th
-                          key={idx}
-                          className="px-1.5 py-2 text-center font-bold border-r border-teal-600 min-w-[78px]"
-                        >
-                          <div className="text-[11px]">Slot {idx + 1}</div>
-                          <div className="text-[9.5px] font-mono-tabular font-normal text-teal-100">
-                            {kssrPeriods[idx]?.label ?? kp27Periods[idx]?.label ?? ''}
-                          </div>
-                        </th>
-                      ))}
+                      {Array.from({ length: maxSlots }).map((_, idx) => {
+                        const pInfo =
+                          primaryPeriods[idx] ??
+                          kssrPeriods[idx] ??
+                          kp27Periods[idx];
+                        const isRehatCol = pInfo?.kind === 'rehat';
+                        return (
+                          <th
+                            key={idx}
+                            className={`px-1.5 py-2 text-center font-bold border-r ${
+                              isRehatCol
+                                ? 'bg-amber-500 border-amber-400 w-14 min-w-[54px]'
+                                : 'border-teal-600 min-w-[78px]'
+                            }`}
+                          >
+                            <div className="text-[11px]">
+                              {isRehatCol ? 'REHAT' : `Slot ${idx + 1}`}
+                            </div>
+                            <div
+                              className={`text-[9.5px] font-mono-tabular font-normal ${
+                                isRehatCol ? 'text-amber-50' : 'text-teal-100'
+                              }`}
+                            >
+                              {pInfo?.label ?? ''}
+                            </div>
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -248,12 +277,22 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                 )
                                 .filter(Boolean)
                             : [];
-                          const slotTrack = cls
-                            ? getTrackForCurriculum(cls.defaultCurriculum)
-                            : 'KSSR_KSSM';
-                          const exactTime = (
-                            slotTrack === 'KP27' ? kp27Periods : kssrPeriods
-                          )[pIdx];
+                          const isRehatSlot =
+                            matchingSlots.length === 0 &&
+                            (primaryPeriods[pIdx]?.kind === 'rehat' ||
+                              kssrPeriods[pIdx]?.kind === 'rehat' ||
+                              kp27Periods[pIdx]?.kind === 'rehat');
+
+                          if (isRehatSlot) {
+                            return (
+                              <td
+                                key={pIdx}
+                                className="bg-amber-50 border-r border-slate-200 text-center text-[10px] font-bold text-amber-800 align-middle"
+                              >
+                                REHAT
+                              </td>
+                            );
+                          }
 
                           const isLit = slot?.slotKind === 'literasi';
                           const isNum = slot?.slotKind === 'numerasi';
@@ -313,12 +352,6 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                         : slot.customLabel || 'Aktiviti'}
                                     </span>
                                   </div>
-
-                                  {exactTime && (
-                                    <div className="text-[9.5px] font-mono-tabular text-slate-500">
-                                      {exactTime.label}
-                                    </div>
-                                  )}
 
                                   {partners.length > 0 && (
                                     <div className="flex items-center justify-center gap-0.5 text-[9.5px] font-bold text-indigo-700 font-mono-tabular">

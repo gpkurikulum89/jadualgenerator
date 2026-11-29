@@ -509,7 +509,7 @@ export default function App() {
         >
           <CuteSchoolMascotIcon className="w-8 h-8" />
           <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
-            SusunWaktu
+            JadualGenerator
           </span>
         </button>
 
