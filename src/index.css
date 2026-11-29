@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cute interactive icon micro-interactions (<=200ms compositor only) */
+.cute-icon-btn {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .cute-icon-btn,
+.cute-icon-btn:hover {
+  transform: translateY(-1px) scale(1.06) rotate(-3deg);
+}
+
+.group:active .cute-icon-btn,
+.cute-icon-btn:active {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cute-icon-btn {
+    transition: none;
+  }
+  .group:hover .cute-icon-btn,
+  .cute-icon-btn:hover {
+    transform: none;
+  }
+}
+
+/* Diagonal slash gradient row for Co-Teaching (2+ teachers) */
+.co-teaching-slash-row {
+  background: linear-gradient(
+    to bottom right,
+    #f0f9ff 0%,
+    #e0f2fe 49%,
+    #818cf8 49.6%,
+    #818cf8 50.4%,
+    #ede9fe 51%,
+    #f5f3ff 100%
+  );
+}
+
+.co-teaching-slash-cell {
+  background: linear-gradient(
+    to bottom right,
+    rgba(224, 242, 254, 0.92) 0%,
+    rgba(219, 234, 254, 0.86) 49.1%,
+    rgba(99, 102, 241, 0.55) 49.8%,
+    rgba(99, 102, 241, 0.55) 50.2%,
+    rgba(237, 233, 254, 0.88) 50.9%,
+    rgba(243, 232, 255, 0.94) 100%
+  );
+}
+
+/* Print optimization */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-area {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}

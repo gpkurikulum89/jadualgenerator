@@ -1,0 +1,453 @@
+import React, { useState } from 'react';
+import {
+  SchoolClass,
+  SlotKind,
+  Subject,
+  SubjectMapping,
+  Teacher,
+  TimetableSlot,
+} from '../types/timetable';
+import { CuteSubjectIcon } from './CuteIcons';
+import { Lock, Unlock, Trash2, X, Users, Check } from 'lucide-react';
+
+interface SlotEditorModalProps {
+  cls: SchoolClass;
+  dayName: string;
+  dayIndex: number;
+  periodIndex: number;
+  periodNumber: number;
+  timeLabel: string;
+  existingSlot: TimetableSlot | null;
+  subjects: Subject[];
+  teachers: Teacher[];
+  mappings: SubjectMapping[];
+  onSaveSlot: (slot: TimetableSlot) => void;
+  onClearSlot: (slotId: string) => void;
+  onClose: () => void;
+}
+
+export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
+  cls,
+  dayName,
+  dayIndex,
+  periodIndex,
+  periodNumber,
+  timeLabel,
+  existingSlot,
+  subjects,
+  teachers,
+  mappings,
+  onSaveSlot,
+  onClearSlot,
+  onClose,
+}) => {
+  const validSubjects = subjects.filter((s) => s.name.trim() !== '');
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+
+  const [slotKind, setSlotKind] = useState<SlotKind>(
+    existingSlot?.slotKind ?? 'pdp'
+  );
+  const [subjectId, setSubjectId] = useState<string>(
+    existingSlot?.subjectId || validSubjects[0]?.id || ''
+  );
+  const [teacher1, setTeacher1] = useState<string>(
+    existingSlot?.teacherIds[0] ?? ''
+  );
+  const [teacher2, setTeacher2] = useState<string>(
+    existingSlot?.teacherIds[1] ?? ''
+  );
+  const [locked, setLocked] = useState<boolean>(existingSlot?.locked ?? true);
+  const [customLabel, setCustomLabel] = useState<string>(
+    existingSlot?.customLabel ?? ''
+  );
+
+  // When subject changes in PdP mode, auto-suggest teacher(s) from Pemetaan if empty
+  const handleSubjectChange = (nextSubjId: string) => {
+    setSubjectId(nextSubjId);
+    const map = mappings.find(
+      (m) => m.classId === cls.id && m.subjectId === nextSubjId
+    );
+    if (map) {
+      setTeacher1(map.teacherAssignments[0]?.teacherId ?? '');
+      setTeacher2(map.teacherAssignments[1]?.teacherId ?? '');
+    }
+  };
+
+  const handleSave = () => {
+    const baseId =
+      existingSlot?.id &&
+      !existingSlot.id.startsWith('tpl_') &&
+      !existingSlot.id.startsWith('lock_')
+        ? existingSlot.id
+        : `manual_${cls.id}_${dayIndex}_${periodIndex}_${Date.now().toString(36)}`;
+
+    if (slotKind === 'perhimpunan') {
+      onSaveSlot({
+        id: baseId,
+        classId: cls.id,
+        dayIndex,
+        periodIndex,
+        mappingId: '',
+        subjectId: '',
+        teacherIds: [], // Perhimpunan: Tanpa tagging guru
+        curriculum: cls.defaultCurriculum,
+        isCoTeaching: false,
+        locked: true,
+        slotKind,
+        customLabel: customLabel.trim() || 'PER',
+      });
+      onClose();
+      return;
+    }
+
+    const tIds = [teacher1, teacher2].filter(Boolean);
+    const uniqueTIds = Array.from(new Set(tIds));
+    const isSpecialKind =
+      slotKind === 'pembentukan_karakter' ||
+      slotKind === 'kokurikulum' ||
+      slotKind === 'literasi' ||
+      slotKind === 'numerasi';
+    const chosenSubjectId = isSpecialKind ? subjectId || '' : subjectId;
+    const map = chosenSubjectId
+      ? mappings.find(
+          (m) => m.classId === cls.id && m.subjectId === chosenSubjectId
+        )
+      : undefined;
+
+    onSaveSlot({
+      id: baseId,
+      classId: cls.id,
+      dayIndex,
+      periodIndex,
+      mappingId: map?.id ?? existingSlot?.mappingId ?? '',
+      subjectId: chosenSubjectId,
+      teacherIds: uniqueTIds,
+      curriculum: map?.curriculum ?? cls.defaultCurriculum,
+      isCoTeaching: uniqueTIds.length >= 2,
+      locked,
+      slotKind,
+      customLabel:
+        slotKind === 'pembentukan_karakter'
+          ? customLabel.trim() || 'Pembentukan Karakter'
+          : slotKind === 'kokurikulum'
+          ? customLabel.trim() || 'Kokurikulum'
+          : slotKind === 'literasi'
+          ? customLabel.trim() || 'Literasi'
+          : slotKind === 'numerasi'
+          ? customLabel.trim() || 'Numerasi'
+          : undefined,
+    });
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Sunting & Kunci Slot — {cls.name}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 font-mono-tabular">
+              {dayName} · Slot {periodNumber} ({timeLabel}) · {cls.defaultCurriculum}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {/* Slot Kind Selector */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Jenis Slot
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setSlotKind('pdp')}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'pdp'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Subjek PdP
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('perhimpunan');
+                  setLocked(true);
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'perhimpunan'
+                    ? 'bg-white text-teal-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                PER
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('pembentukan_karakter');
+                  setLocked(true);
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'pembentukan_karakter'
+                    ? 'bg-white text-indigo-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                P. Karakter
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('literasi');
+                  setLocked(true);
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'literasi'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Literasi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('numerasi');
+                  setLocked(true);
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'numerasi'
+                    ? 'bg-white text-violet-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Numerasi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('kokurikulum');
+                  setLocked(true);
+                }}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'kokurikulum'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Kokurikulum
+              </button>
+            </div>
+          </div>
+
+          {slotKind !== 'perhimpunan' ? (
+            <>
+              {(slotKind === 'pembentukan_karakter' ||
+                slotKind === 'kokurikulum' ||
+                slotKind === 'literasi' ||
+                slotKind === 'numerasi') && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Label Slot
+                  </label>
+                  <input
+                    type="text"
+                    value={customLabel}
+                    onChange={(e) => setCustomLabel(e.target.value)}
+                    placeholder={
+                      slotKind === 'kokurikulum'
+                        ? 'Kokurikulum'
+                        : slotKind === 'literasi'
+                        ? 'Literasi'
+                        : slotKind === 'numerasi'
+                        ? 'Numerasi'
+                        : 'Pembentukan Karakter'
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {slotKind === 'pembentukan_karakter' ||
+                  slotKind === 'kokurikulum' ||
+                  slotKind === 'literasi' ||
+                  slotKind === 'numerasi'
+                    ? 'Subjek (Pilihan)'
+                    : 'Subjek'}
+                </label>
+                {validSubjects.length === 0 ? (
+                  <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                    Tiada subjek berdaftar. Sila tambah subjek di panel Daftar Subjek.
+                  </p>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    {subjectId && subjectMap.get(subjectId) && (
+                      <CuteSubjectIcon
+                        iconKey={subjectMap.get(subjectId)!.iconKey}
+                        color={subjectMap.get(subjectId)!.color}
+                        size={20}
+                      />
+                    )}
+                    <select
+                      value={subjectId}
+                      onChange={(e) => handleSubjectChange(e.target.value)}
+                      className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {(slotKind === 'pembentukan_karakter' ||
+                        slotKind === 'kokurikulum' ||
+                        slotKind === 'literasi' ||
+                        slotKind === 'numerasi') && (
+                        <option value="">-- Tiada / Guna Label Sahaja --</option>
+                      )}
+                      {validSubjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Guru Utama
+                  </label>
+                  <select
+                    value={teacher1}
+                    onChange={(e) => setTeacher1(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
+                  >
+                    <option value="">-- Pilih Guru --</option>
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
+                    <Users className="w-3.5 h-3.5 text-indigo-600" />
+                    Guru 2 (Co-Teaching)
+                  </label>
+                  <select
+                    value={teacher2}
+                    onChange={(e) => setTeacher2(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
+                  >
+                    <option value="">-- Tiada --</option>
+                    {teachers
+                      .filter((t) => t.id !== teacher1)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.code})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={locked}
+                  onChange={(e) => setLocked(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    {locked ? (
+                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    ) : (
+                      <Unlock className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                    Kunci Slot Ini
+                  </div>
+                  <p className="text-slate-500 mt-0.5">
+                    Slot yang dikunci akan dilangkau dan dikekalkan apabila menjana semula jadual automatik. Perubahan turut dikemas kini dalam Jadual Individu Guru.
+                  </p>
+                </div>
+              </label>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Label Paparan
+                </label>
+                <input
+                  type="text"
+                  value={customLabel}
+                  onChange={(e) => setCustomLabel(e.target.value)}
+                  placeholder="PER"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <p className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">
+                Waktu Perhimpunan (PER) dikunci tanpa tagging guru dan tidak akan menyebabkan pertembungan waktu guru.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+          {existingSlot ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClearSlot(existingSlot.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Kosongkan Slot
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={slotKind === 'pdp' && !subjectId}
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-slate-300"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Simpan Perubahan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

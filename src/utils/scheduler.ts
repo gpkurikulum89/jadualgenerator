@@ -1,0 +1,1579 @@
+import {
+  ClashInfo,
+  CurriculumType,
+  GenerationReport,
+  ReliefAssignment,
+  ScheduleTrack,
+  SchoolClass,
+  SchoolSettings,
+  Subject,
+  SubjectMapping,
+  Teacher,
+  TimetableSlot,
+  UnplacedMappingInfo,
+} from '../types/timetable';
+import {
+  PeriodTimeInfo,
+  computeTrackPeriodTimes,
+  getDayNames,
+  getDefaultKokurikulumDayIndex,
+  getMaxSlotsForDay,
+  getTrackForCurriculum,
+  intervalsOverlap,
+} from './timeSlots';
+
+interface TeachingBlock {
+  id: string;
+  mappingId: string;
+  classId: string;
+  track: ScheduleTrack;
+  subjectId: string;
+  teacherIds: string[];
+  curriculum: CurriculumType;
+  isCoTeaching: boolean;
+  length: 1 | 2;
+  priorityScore: number;
+}
+
+export function isSpecialRotatingSubject(subject?: Subject): boolean {
+  if (!subject) return false;
+  const n = subject.name.toLowerCase();
+  const c = subject.code.toLowerCase();
+  return (
+    n.includes('karakter') ||
+    c === 'pk' ||
+    n.includes('kokurikulum') ||
+    n.includes('ko-kurikulum') ||
+    c === 'koko' ||
+    c === 'kk' ||
+    n.includes('literasi') ||
+    c === 'lit' ||
+    n.includes('numerasi') ||
+    c === 'num'
+  );
+}
+
+export function getEffectiveMultiTeacherMode(
+  mapping: SubjectMapping,
+  subject?: Subject
+): 'co_teaching' | 'agihan' {
+  const valid = mapping.teacherAssignments.filter(
+    (a) => a.teacherId && a.periodsPerWeek > 0
+  );
+  if (
+    mapping.multiTeacherMode === 'co_teaching' ||
+    mapping.multiTeacherMode === 'agihan'
+  ) {
+    return mapping.multiTeacherMode;
+  }
+  if (valid.length <= 1) return 'co_teaching';
+  if (isSpecialRotatingSubject(subject)) return 'agihan';
+  if (valid.length >= 3) return 'agihan';
+  return 'co_teaching';
+}
+
+export function expandMappingToPeriods(
+  mapping: SubjectMapping,
+  subject?: Subject
+): {
+  teacherIds: string[];
+  isCoTeaching: boolean;
+}[] {
+  const validAssignments = mapping.teacherAssignments.filter(
+    (a) => a.teacherId && a.periodsPerWeek > 0
+  );
+  if (validAssignments.length === 0) return [];
+
+  const mode = getEffectiveMultiTeacherMode(mapping, subject);
+
+  if (mode === 'agihan' && validAssignments.length >= 2) {
+    const result: { teacherIds: string[]; isCoTeaching: boolean }[] = [];
+    for (const a of validAssignments) {
+      const count = Math.max(1, Math.ceil(a.periodsPerWeek));
+      for (let i = 0; i < count; i++) {
+        result.push({
+          teacherIds: [a.teacherId],
+          isCoTeaching: false,
+        });
+      }
+    }
+    return result;
+  }
+
+  const maxPeriods = Math.max(
+    ...validAssignments.map((a) => Math.ceil(a.periodsPerWeek))
+  );
+  const result: { teacherIds: string[]; isCoTeaching: boolean }[] = [];
+
+  for (let p = 1; p <= maxPeriods; p++) {
+    const activeTeachers = validAssignments
+      .filter((a) => Math.ceil(a.periodsPerWeek) >= p)
+      .map((a) => a.teacherId);
+    if (activeTeachers.length > 0) {
+      result.push({
+        teacherIds: activeTeachers,
+        isCoTeaching: activeTeachers.length >= 2,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function getMappingTotalClassPeriods(
+  mapping: SubjectMapping,
+  subject?: Subject
+): number {
+  const valid = mapping.teacherAssignments.filter(
+    (a) => a.teacherId && a.periodsPerWeek > 0
+  );
+  if (valid.length === 0) return 0;
+  const mode = getEffectiveMultiTeacherMode(mapping, subject);
+  if (mode === 'agihan' && valid.length >= 2) {
+    return valid.reduce((sum, a) => sum + a.periodsPerWeek, 0);
+  }
+  return Math.max(...valid.map((a) => a.periodsPerWeek));
+}
+
+export function getSlotClockInterval(
+  slot: TimetableSlot,
+  classMap: Map<string, SchoolClass>,
+  kp27Periods: PeriodTimeInfo[],
+  kssrPeriods: PeriodTimeInfo[]
+): { startMinutes: number; endMinutes: number; label: string } | null {
+  const cls = classMap.get(slot.classId);
+  const curr = cls?.defaultCurriculum ?? slot.curriculum;
+  const track = getTrackForCurriculum(curr);
+  const periods = track === 'KP27' ? kp27Periods : kssrPeriods;
+  const p = periods[slot.periodIndex];
+  if (!p) return null;
+  return {
+    startMinutes: p.startMinutes,
+    endMinutes: p.endMinutes,
+    label: p.label,
+  };
+}
+
+export function generateSmartTimetable(params: {
+  settings: SchoolSettings;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  subjects: Subject[];
+  mappings: SubjectMapping[];
+  existingTimetable?: TimetableSlot[];
+}): { timetable: TimetableSlot[]; report: GenerationReport } {
+  const {
+    settings,
+    teachers,
+    classes,
+    subjects,
+    mappings,
+    existingTimetable = [],
+  } = params;
+  const daysCount = 5;
+
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+
+  const trackPeriods: Record<ScheduleTrack, PeriodTimeInfo[]> = {
+    KP27: computeTrackPeriodTimes(settings, 'KP27'),
+    KSSR_KSSM: computeTrackPeriodTimes(settings, 'KSSR_KSSM'),
+  };
+
+  const slots: TimetableSlot[] = [];
+  const slotById = new Map<string, TimetableSlot>();
+  const classOccupied = new Map<string, Map<string, string>>(); // classId -> "day_period" -> slotId
+  const teacherIntervals = new Map<
+    string,
+    { slotId: string; day: number; start: number; end: number }[]
+  >();
+
+  const getTrackForClass = (classId: string): ScheduleTrack => {
+    const cls = classMap.get(classId);
+    return getTrackForCurriculum(cls?.defaultCurriculum ?? 'KSSR');
+  };
+
+  const markSlotOccupied = (slot: TimetableSlot) => {
+    const track = getTrackForClass(slot.classId);
+    const pInfo = trackPeriods[track][slot.periodIndex];
+    if (!pInfo) return;
+
+    slots.push(slot);
+    slotById.set(slot.id, slot);
+
+    if (!classOccupied.has(slot.classId)) {
+      classOccupied.set(slot.classId, new Map());
+    }
+    classOccupied
+      .get(slot.classId)!
+      .set(`${slot.dayIndex}_${slot.periodIndex}`, slot.id);
+
+    for (const tid of slot.teacherIds) {
+      if (!tid) continue;
+      if (!teacherIntervals.has(tid)) teacherIntervals.set(tid, []);
+      teacherIntervals.get(tid)!.push({
+        slotId: slot.id,
+        day: slot.dayIndex,
+        start: pInfo.startMinutes,
+        end: pInfo.endMinutes,
+      });
+    }
+  };
+
+  const unmarkSlot = (slot: TimetableSlot) => {
+    const cMap = classOccupied.get(slot.classId);
+    if (cMap && cMap.get(`${slot.dayIndex}_${slot.periodIndex}`) === slot.id) {
+      cMap.delete(`${slot.dayIndex}_${slot.periodIndex}`);
+    }
+    for (const tid of slot.teacherIds) {
+      const list = teacherIntervals.get(tid);
+      if (list) {
+        teacherIntervals.set(
+          tid,
+          list.filter((item) => item.slotId !== slot.id)
+        );
+      }
+    }
+    slotById.delete(slot.id);
+    const idx = slots.findIndex((s) => s.id === slot.id);
+    if (idx !== -1) slots.splice(idx, 1);
+  };
+
+  // 1. Preserve truly manual user-locked slots (template/rule locks tpl_* & lock_* are rebuilt fresh from latest settings/mappings)
+  let lockedPreservedCount = 0;
+  for (const existing of existingTimetable) {
+    if (!existing.locked) continue;
+    if (
+      existing.id.startsWith('tpl_') ||
+      existing.id.startsWith('lock_')
+    ) {
+      continue;
+    }
+    const cls = classMap.get(existing.classId);
+    if (!cls) continue;
+    const track = getTrackForClass(cls.id);
+    const dayLimit = getMaxSlotsForDay(settings, track, existing.dayIndex);
+    if (existing.periodIndex >= dayLimit) continue;
+    const pInfo = trackPeriods[track][existing.periodIndex];
+    if (!pInfo || pInfo.kind === 'rehat') continue;
+
+    // Avoid duplicate lock at same cell
+    if (
+      classOccupied
+        .get(existing.classId)
+        ?.has(`${existing.dayIndex}_${existing.periodIndex}`)
+    ) {
+      continue;
+    }
+
+    markSlotOccupied({ ...existing });
+    lockedPreservedCount++;
+  }
+
+  // Compute teacher & class demand early so smart PK/Koko assignment also respects overall teacher load
+  const teacherLoad = new Map<string, number>();
+  const classLoad = new Map<string, number>();
+
+  for (const m of mappings) {
+    const subj = subjectMap.get(m.subjectId);
+    const periods = expandMappingToPeriods(m, subj);
+    classLoad.set(m.classId, (classLoad.get(m.classId) ?? 0) + periods.length);
+    for (const p of periods) {
+      for (const tid of p.teacherIds) {
+        teacherLoad.set(tid, (teacherLoad.get(tid) ?? 0) + 1);
+      }
+    }
+  }
+
+  // Helper to locate a class's Pembentukan Karakter, Kokurikulum, Literasi, or Numerasi mapping from Pemetaan Jadual
+  const findSpecialMappingForClass = (
+    classId: string,
+    kind: 'pembentukan_karakter' | 'kokurikulum' | 'literasi' | 'numerasi',
+    preferredSubjectId?: string
+  ) => {
+    if (preferredSubjectId) {
+      const exact = mappings.find(
+        (m) => m.classId === classId && m.subjectId === preferredSubjectId
+      );
+      if (exact) return exact;
+    }
+    return mappings.find((m) => {
+      if (m.classId !== classId) return false;
+      const subj = subjectMap.get(m.subjectId);
+      if (!subj) return false;
+      const n = subj.name.toLowerCase();
+      const c = subj.code.toLowerCase();
+      if (kind === 'pembentukan_karakter') {
+        return n.includes('karakter') || c === 'pk';
+      }
+      if (kind === 'literasi') {
+        return n.includes('literasi') || c === 'lit';
+      }
+      if (kind === 'numerasi') {
+        return n.includes('numerasi') || c === 'num';
+      }
+      return (
+        n.includes('kokurikulum') ||
+        n.includes('ko-kurikulum') ||
+        n.includes('koko') ||
+        c === 'koko' ||
+        c === 'kk'
+      );
+    });
+  };
+
+  interface RotatingTask {
+    groupKey: string;
+    cls: SchoolClass;
+    pInfo: PeriodTimeInfo;
+    dayIndex: number;
+    kind: 'pembentukan_karakter' | 'kokurikulum' | 'literasi' | 'numerasi';
+    mappingId: string;
+    subjectId: string;
+    customLabel: string;
+    pool: string[];
+    fromDayRule: boolean;
+  }
+
+  const rotatingTasks: RotatingTask[] = [];
+  const rotatingGroupBySlotId = new Map<string, string>();
+  const rotatingSlotsByGroup = new Map<string, string[]>();
+
+  // 2. Apply pre-locked template slots configured in "Pratonton Susunan Waktu Harian"
+  //    Collect multi-teacher Agihan tasks for Pembentukan Karakter / Kokurikulum to distribute smartly across days
+  for (const cls of classes) {
+    const track = getTrackForClass(cls.id);
+    const pList = trackPeriods[track];
+
+    for (const pInfo of pList) {
+      for (let d = 0; d < daysCount; d++) {
+        const dayLimit = getMaxSlotsForDay(settings, track, d);
+        if (pInfo.periodIndex >= dayLimit) continue;
+
+        if (
+          classOccupied.get(cls.id)?.has(`${d}_${pInfo.periodIndex}`)
+        ) {
+          continue;
+        }
+
+        const specificDayRule = pInfo.lockedSubjectByDay?.[d];
+        const fallbackAllDayRule = pInfo.lockedSubjectByDay?.[-1];
+        const dayRule = specificDayRule ?? fallbackAllDayRule;
+
+        if (dayRule) {
+          if (dayRule.kind === 'perhimpunan') {
+            markSlotOccupied({
+              id: `lock_ph_${cls.id}_${d}_${pInfo.periodIndex}`,
+              classId: cls.id,
+              dayIndex: d,
+              periodIndex: pInfo.periodIndex,
+              mappingId: '',
+              subjectId: '',
+              teacherIds: [], // Perhimpunan: tanpa tagging guru
+              curriculum: cls.defaultCurriculum,
+              isCoTeaching: false,
+              locked: true,
+              slotKind: 'perhimpunan',
+              customLabel: 'PER',
+            });
+            lockedPreservedCount++;
+          } else if (
+            dayRule.kind === 'pembentukan_karakter' ||
+            dayRule.kind === 'kokurikulum' ||
+            dayRule.kind === 'literasi' ||
+            dayRule.kind === 'numerasi'
+          ) {
+            if (
+              dayRule.kind === 'kokurikulum' &&
+              dayRule.classIds &&
+              dayRule.classIds.length > 0 &&
+              !dayRule.classIds.includes(cls.id)
+            ) {
+              continue;
+            }
+            const specMap = findSpecialMappingForClass(
+              cls.id,
+              dayRule.kind,
+              dayRule.subjectId
+            );
+            const specSubj = specMap
+              ? subjectMap.get(specMap.subjectId)
+              : undefined;
+
+            const specialDefaultLabel =
+              dayRule.kind === 'pembentukan_karakter'
+                ? 'Pembentukan Karakter'
+                : dayRule.kind === 'literasi'
+                ? 'Literasi'
+                : dayRule.kind === 'numerasi'
+                ? 'Numerasi'
+                : 'Kokurikulum';
+
+            let rawPool: string[] = [];
+            let effectiveMode: 'agihan' | 'co_teaching' = 'co_teaching';
+
+            if (dayRule.teacherIds && dayRule.teacherIds.length > 0) {
+              rawPool = dayRule.teacherIds.filter(Boolean);
+              effectiveMode =
+                dayRule.teacherMode ??
+                (dayRule.kind !== 'kokurikulum' &&
+                rawPool.length >= 2 &&
+                !specificDayRule
+                  ? 'agihan'
+                  : 'co_teaching');
+            } else if (
+              pInfo.defaultTeacherIds &&
+              pInfo.defaultTeacherIds.length > 0
+            ) {
+              rawPool = pInfo.defaultTeacherIds.filter(Boolean);
+              effectiveMode =
+                pInfo.defaultTeacherMode ??
+                (dayRule.kind !== 'kokurikulum' && rawPool.length >= 2
+                  ? 'agihan'
+                  : 'co_teaching');
+            } else if (specMap) {
+              const specMode = getEffectiveMultiTeacherMode(specMap, specSubj);
+              effectiveMode = specMode;
+              if (specMode === 'agihan') {
+                rawPool = expandMappingToPeriods(specMap, specSubj).flatMap(
+                  (e) => e.teacherIds
+                );
+              } else {
+                rawPool = specMap.teacherAssignments
+                  .map((a) => a.teacherId)
+                  .filter(Boolean);
+              }
+            }
+
+            if (effectiveMode === 'agihan' && new Set(rawPool).size >= 2) {
+              rotatingTasks.push({
+                groupKey: `${cls.id}__${pInfo.periodIndex}__${dayRule.kind}`,
+                cls,
+                pInfo,
+                dayIndex: d,
+                kind: dayRule.kind,
+                mappingId: specMap?.id ?? '',
+                subjectId: dayRule.subjectId || specMap?.subjectId || '',
+                customLabel: specialDefaultLabel,
+                pool: rawPool,
+                fromDayRule: true,
+              });
+            } else {
+              const uniqueTeachers = Array.from(new Set(rawPool));
+              markSlotOccupied({
+                id: `lock_${dayRule.kind}_${cls.id}_${d}_${pInfo.periodIndex}`,
+                classId: cls.id,
+                dayIndex: d,
+                periodIndex: pInfo.periodIndex,
+                mappingId: specMap?.id ?? '',
+                subjectId: dayRule.subjectId || specMap?.subjectId || '',
+                teacherIds: uniqueTeachers,
+                curriculum: cls.defaultCurriculum,
+                isCoTeaching: uniqueTeachers.length >= 2,
+                locked: true,
+                slotKind: dayRule.kind,
+                customLabel: specialDefaultLabel,
+              });
+              lockedPreservedCount++;
+            }
+          } else if (dayRule.kind === 'pdp' && dayRule.subjectId) {
+            const matchingMap = mappings.find(
+              (m) =>
+                m.classId === cls.id && m.subjectId === dayRule.subjectId
+            );
+            const tIds =
+              dayRule.teacherIds && dayRule.teacherIds.length > 0
+                ? dayRule.teacherIds
+                : matchingMap
+                ? matchingMap.teacherAssignments
+                    .map((a) => a.teacherId)
+                    .filter(Boolean)
+                : [];
+            markSlotOccupied({
+              id: `lock_subj_${cls.id}_${d}_${pInfo.periodIndex}`,
+              classId: cls.id,
+              dayIndex: d,
+              periodIndex: pInfo.periodIndex,
+              mappingId: matchingMap?.id ?? '',
+              subjectId: dayRule.subjectId,
+              teacherIds: tIds,
+              curriculum: matchingMap?.curriculum ?? cls.defaultCurriculum,
+              isCoTeaching: tIds.length >= 2,
+              locked: true,
+              slotKind: 'pdp',
+            });
+            lockedPreservedCount++;
+          }
+        } else {
+          const hasExplicitDayLocks = Boolean(
+            pInfo.lockedSubjectByDay &&
+              Object.keys(pInfo.lockedSubjectByDay).length > 0
+          );
+
+          // If user set day-specific locks on this slot (e.g. Perhimpunan only on first day, Kokurikulum only on Rabu),
+          // DO NOT fall back to placing that slot kind on unlocked days!
+          if (hasExplicitDayLocks) {
+            continue;
+          }
+
+          if (pInfo.kind === 'perhimpunan') {
+            // Default Perhimpunan without explicit day rule: only on first school day (d === 0: Isnin / Ahad)
+            if (d !== 0) continue;
+            markSlotOccupied({
+              id: `tpl_ph_${cls.id}_${d}_${pInfo.periodIndex}`,
+              classId: cls.id,
+              dayIndex: d,
+              periodIndex: pInfo.periodIndex,
+              mappingId: '',
+              subjectId: '',
+              teacherIds: [],
+              curriculum: cls.defaultCurriculum,
+              isCoTeaching: false,
+              locked: true,
+              slotKind: 'perhimpunan',
+              customLabel: 'PER',
+            });
+          } else if (
+            pInfo.kind === 'pembentukan_karakter' ||
+            pInfo.kind === 'kokurikulum' ||
+            pInfo.kind === 'literasi' ||
+            pInfo.kind === 'numerasi'
+          ) {
+            // Default Kokurikulum without explicit day rule: never every day; default only to Rabu (2 for Isnin-Jumaat, 3 for Ahad-Khamis)
+            const defaultKokoDay = getDefaultKokurikulumDayIndex(
+              settings.dayPattern
+            );
+            if (pInfo.kind === 'kokurikulum' && d !== defaultKokoDay) {
+              continue;
+            }
+            if (
+              pInfo.kind === 'kokurikulum' &&
+              pInfo.defaultClassIds &&
+              pInfo.defaultClassIds.length > 0 &&
+              !pInfo.defaultClassIds.includes(cls.id)
+            ) {
+              continue;
+            }
+            const specMap = findSpecialMappingForClass(cls.id, pInfo.kind);
+            const specSubj = specMap
+              ? subjectMap.get(specMap.subjectId)
+              : undefined;
+
+            const specialDefaultLabel =
+              pInfo.slotLabel ||
+              (pInfo.kind === 'pembentukan_karakter'
+                ? 'Pembentukan Karakter'
+                : pInfo.kind === 'literasi'
+                ? 'Literasi'
+                : pInfo.kind === 'numerasi'
+                ? 'Numerasi'
+                : 'Kokurikulum');
+
+            let rawPool: string[] = [];
+            let effectiveMode: 'agihan' | 'co_teaching' = 'co_teaching';
+
+            if (pInfo.defaultTeacherIds && pInfo.defaultTeacherIds.length > 0) {
+              rawPool = pInfo.defaultTeacherIds.filter(Boolean);
+              effectiveMode =
+                pInfo.defaultTeacherMode ??
+                (pInfo.kind !== 'kokurikulum' && rawPool.length >= 2
+                  ? 'agihan'
+                  : 'co_teaching');
+            } else if (specMap) {
+              const specMode = getEffectiveMultiTeacherMode(specMap, specSubj);
+              effectiveMode = specMode;
+              if (specMode === 'agihan') {
+                rawPool = expandMappingToPeriods(specMap, specSubj).flatMap(
+                  (e) => e.teacherIds
+                );
+              } else {
+                rawPool = specMap.teacherAssignments
+                  .map((a) => a.teacherId)
+                  .filter(Boolean);
+              }
+            }
+
+            if (effectiveMode === 'agihan' && new Set(rawPool).size >= 2) {
+              rotatingTasks.push({
+                groupKey: `${cls.id}__${pInfo.periodIndex}__${pInfo.kind}`,
+                cls,
+                pInfo,
+                dayIndex: d,
+                kind: pInfo.kind,
+                mappingId: specMap?.id ?? '',
+                subjectId: specMap?.subjectId ?? '',
+                customLabel: specialDefaultLabel,
+                pool: rawPool,
+                fromDayRule: false,
+              });
+            } else {
+              const uniqueTeachers = Array.from(new Set(rawPool));
+              markSlotOccupied({
+                id: `tpl_${pInfo.kind}_${cls.id}_${d}_${pInfo.periodIndex}`,
+                classId: cls.id,
+                dayIndex: d,
+                periodIndex: pInfo.periodIndex,
+                mappingId: specMap?.id ?? '',
+                subjectId: specMap?.subjectId ?? '',
+                teacherIds: uniqueTeachers,
+                curriculum: cls.defaultCurriculum,
+                isCoTeaching: uniqueTeachers.length >= 2,
+                locked: true,
+                slotKind: pInfo.kind,
+                customLabel: specialDefaultLabel,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const isTeacherFreeAtInterval = (
+    teacherId: string,
+    day: number,
+    startMin: number,
+    endMin: number
+  ): boolean => {
+    const intervals = teacherIntervals.get(teacherId);
+    if (!intervals) return true;
+    for (const iv of intervals) {
+      if (iv.day === day && intervalsOverlap(iv.start, iv.end, startMin, endMin)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // 2B. Smart distribution of rotating multi-teacher PK / Kokurikulum tasks across days & classes
+  if (rotatingTasks.length > 0) {
+    const remainingPoolByGroup = new Map<string, string[]>();
+    for (const t of rotatingTasks) {
+      if (!remainingPoolByGroup.has(t.groupKey)) {
+        remainingPoolByGroup.set(t.groupKey, [...t.pool]);
+      }
+    }
+
+    const totalRotatingAssigned = new Map<string, number>();
+
+    // Sort by fewest free candidates first (MRV) so constrained classes/days get priority
+    const pendingTasks = [...rotatingTasks];
+    while (pendingTasks.length > 0) {
+      let bestTaskIdx = 0;
+      let fewestOptions = Infinity;
+
+      for (let i = 0; i < pendingTasks.length; i++) {
+        const task = pendingTasks[i];
+        const rem = remainingPoolByGroup.get(task.groupKey) ?? [];
+        const candidates = Array.from(
+          new Set(rem.length > 0 ? rem : task.pool)
+        );
+        const freeCount = candidates.filter((tid) =>
+          isTeacherFreeAtInterval(
+            tid,
+            task.dayIndex,
+            task.pInfo.startMinutes,
+            task.pInfo.endMinutes
+          )
+        ).length;
+        if (freeCount < fewestOptions) {
+          fewestOptions = freeCount;
+          bestTaskIdx = i;
+        }
+      }
+
+      const [task] = pendingTasks.splice(bestTaskIdx, 1);
+      let rem = remainingPoolByGroup.get(task.groupKey) ?? [];
+      if (rem.length === 0) {
+        rem = [...task.pool];
+        remainingPoolByGroup.set(task.groupKey, rem);
+      }
+
+      const uniqueCandidates = Array.from(new Set(rem));
+      const freeCandidates = uniqueCandidates.filter((tid) =>
+        isTeacherFreeAtInterval(
+          tid,
+          task.dayIndex,
+          task.pInfo.startMinutes,
+          task.pInfo.endMinutes
+        )
+      );
+
+      const poolToScore =
+        freeCandidates.length > 0 ? freeCandidates : uniqueCandidates;
+
+      // Score each candidate teacher for suitability on this day & class
+      let chosenTid = poolToScore[0];
+      let bestScore = -Infinity;
+
+      for (const tid of poolToScore) {
+        let s = 1000;
+        const isFree = isTeacherFreeAtInterval(
+          tid,
+          task.dayIndex,
+          task.pInfo.startMinutes,
+          task.pInfo.endMinutes
+        );
+        if (!isFree) s -= 2000;
+
+        // Prefer teachers appearing more times in remaining pool
+        const remCount = rem.filter((id) => id === tid).length;
+        s += remCount * 40;
+
+        // Balance daily teaching/activity count for this teacher
+        const dayBusy = (teacherIntervals.get(tid) ?? []).filter(
+          (iv) => iv.day === task.dayIndex
+        ).length;
+        s -= dayBusy * 25;
+
+        // Balance total rotating assignments across all classes
+        s -= (totalRotatingAssigned.get(tid) ?? 0) * 18;
+
+        // Mild preference to keep heaviest KSSR/PdP teachers flexible
+        s -= (teacherLoad.get(tid) ?? 0) * 2;
+
+        // Gentle deterministic rotation offset across classes & days
+        const idxInPool = task.pool.indexOf(tid);
+        const targetIdx =
+          (task.dayIndex + task.cls.name.length) % Math.max(1, task.pool.length);
+        if (idxInPool === targetIdx) s += 8;
+
+        if (s > bestScore) {
+          bestScore = s;
+          chosenTid = tid;
+        }
+      }
+
+      // Consume one instance of chosenTid from remaining pool
+      const removeIdx = rem.indexOf(chosenTid);
+      if (removeIdx !== -1) rem.splice(removeIdx, 1);
+
+      totalRotatingAssigned.set(
+        chosenTid,
+        (totalRotatingAssigned.get(chosenTid) ?? 0) + 1
+      );
+
+      const slotId = `tpl_rot_${task.kind}_${task.cls.id}_${task.dayIndex}_${task.pInfo.periodIndex}`;
+      markSlotOccupied({
+        id: slotId,
+        classId: task.cls.id,
+        dayIndex: task.dayIndex,
+        periodIndex: task.pInfo.periodIndex,
+        mappingId: task.mappingId,
+        subjectId: task.subjectId,
+        teacherIds: [chosenTid],
+        curriculum: task.cls.defaultCurriculum,
+        isCoTeaching: false,
+        locked: true,
+        slotKind: task.kind,
+        customLabel: task.customLabel,
+      });
+
+      rotatingGroupBySlotId.set(slotId, task.groupKey);
+      const grpList = rotatingSlotsByGroup.get(task.groupKey) ?? [];
+      grpList.push(slotId);
+      rotatingSlotsByGroup.set(task.groupKey, grpList);
+
+      if (task.fromDayRule) {
+        lockedPreservedCount++;
+      }
+    }
+  }
+
+  // Count locked PdP / Pembentukan Karakter / Kokurikulum / Literasi / Numerasi periods already fulfilled
+  // Track per (classId, subjectId, teacherId) AND total per (classId, subjectId)
+  const lockedFulfilledByTeacher = new Map<string, number>();
+  const lockedFulfilledCount = new Map<string, number>();
+  for (const s of slots) {
+    if (
+      s.locked &&
+      s.subjectId &&
+      ((s.slotKind ?? 'pdp') === 'pdp' ||
+        s.slotKind === 'pembentukan_karakter' ||
+        s.slotKind === 'kokurikulum' ||
+        s.slotKind === 'literasi' ||
+        s.slotKind === 'numerasi')
+    ) {
+      const key = `${s.classId}__${s.subjectId}`;
+      lockedFulfilledCount.set(key, (lockedFulfilledCount.get(key) ?? 0) + 1);
+      for (const tid of s.teacherIds) {
+        const tKey = `${s.classId}__${s.subjectId}__${tid}`;
+        lockedFulfilledByTeacher.set(
+          tKey,
+          (lockedFulfilledByTeacher.get(tKey) ?? 0) + 1
+        );
+      }
+    }
+  }
+
+  // 3. Build remaining PdP teaching blocks (skipping periods already locked!)
+  const blocks: TeachingBlock[] = [];
+  let requestedPeriods = 0;
+
+  for (const m of mappings) {
+    const subj = subjectMap.get(m.subjectId);
+    if (!classMap.has(m.classId) || !subj) continue;
+    const expanded = expandMappingToPeriods(m, subj);
+    if (expanded.length === 0) continue;
+    requestedPeriods += expanded.length;
+
+    const mode = getEffectiveMultiTeacherMode(m, subj);
+    const lockKey = `${m.classId}__${m.subjectId}`;
+    let remainingExpanded: typeof expanded = [];
+
+    if (mode === 'agihan' && m.teacherAssignments.length >= 2) {
+      for (const periodItem of expanded) {
+        const tid = periodItem.teacherIds[0];
+        const tKey = `${m.classId}__${m.subjectId}__${tid}`;
+        const lockedForT = lockedFulfilledByTeacher.get(tKey) ?? 0;
+        const lockedTotal = lockedFulfilledCount.get(lockKey) ?? 0;
+        if (lockedForT > 0 && lockedTotal > 0) {
+          lockedFulfilledByTeacher.set(tKey, lockedForT - 1);
+          lockedFulfilledCount.set(lockKey, lockedTotal - 1);
+        } else {
+          remainingExpanded.push(periodItem);
+        }
+      }
+    } else {
+      const alreadyLocked = lockedFulfilledCount.get(lockKey) ?? 0;
+      const toSkip = Math.min(expanded.length, alreadyLocked);
+      if (toSkip > 0) {
+        lockedFulfilledCount.set(lockKey, alreadyLocked - toSkip);
+      }
+      remainingExpanded = expanded.slice(toSkip);
+    }
+
+    if (remainingExpanded.length === 0) continue;
+
+    const track = getTrackForCurriculum(m.curriculum);
+    const shouldPairDouble =
+      m.preferDoublePeriod ||
+      (m.curriculum === 'KP27' && remainingExpanded.length >= 2);
+
+    let idx = 0;
+    while (idx < remainingExpanded.length) {
+      const curr = remainingExpanded[idx];
+      const next = remainingExpanded[idx + 1];
+
+      const canPair =
+        shouldPairDouble &&
+        next &&
+        curr.isCoTeaching === next.isCoTeaching &&
+        curr.teacherIds.join(',') === next.teacherIds.join(',') &&
+        (m.preferDoublePeriod || (m.curriculum === 'KP27' && idx === 0));
+
+      const maxTeacherLoad = Math.max(
+        ...curr.teacherIds.map((tid) => teacherLoad.get(tid) ?? 0)
+      );
+      const clsLoad = classLoad.get(m.classId) ?? 0;
+
+      if (canPair) {
+        blocks.push({
+          id: `${m.id}_b_${idx}`,
+          mappingId: m.id,
+          classId: m.classId,
+          track,
+          subjectId: m.subjectId,
+          teacherIds: curr.teacherIds,
+          curriculum: m.curriculum,
+          isCoTeaching: curr.isCoTeaching,
+          length: 2,
+          priorityScore:
+            (curr.isCoTeaching ? 500 : 0) +
+            200 +
+            maxTeacherLoad * 3 +
+            clsLoad * 2 +
+            (m.curriculum === 'KP27' ? 30 : 0),
+        });
+        idx += 2;
+      } else {
+        blocks.push({
+          id: `${m.id}_b_${idx}`,
+          mappingId: m.id,
+          classId: m.classId,
+          track,
+          subjectId: m.subjectId,
+          teacherIds: curr.teacherIds,
+          curriculum: m.curriculum,
+          isCoTeaching: curr.isCoTeaching,
+          length: 1,
+          priorityScore:
+            (curr.isCoTeaching ? 500 : 0) +
+            maxTeacherLoad * 3 +
+            clsLoad * 2 +
+            (m.curriculum === 'KP27' ? 20 : 0),
+        });
+        idx += 1;
+      }
+    }
+  }
+
+  blocks.sort((a, b) => b.priorityScore - a.priorityScore);
+
+  const canPlaceBlock = (
+    block: TeachingBlock,
+    day: number,
+    periodIdx: number
+  ): boolean => {
+    const pList = trackPeriods[block.track];
+    const dayLimit = getMaxSlotsForDay(settings, block.track, day);
+    if (periodIdx + block.length > Math.min(pList.length, dayLimit)) {
+      return false;
+    }
+
+    const cOcc = classOccupied.get(block.classId);
+
+    for (let offset = 0; offset < block.length; offset++) {
+      const pInfo = pList[periodIdx + offset];
+      // Allow placing PdP into any non-rehat slot that is not already occupied/locked on this day
+      if (!pInfo || pInfo.kind === 'rehat') {
+        return false;
+      }
+      if (cOcc?.has(`${day}_${pInfo.periodIndex}`)) return false;
+
+      for (const tid of block.teacherIds) {
+        if (
+          !isTeacherFreeAtInterval(tid, day, pInfo.startMinutes, pInfo.endMinutes)
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const scoreCandidate = (
+    block: TeachingBlock,
+    day: number,
+    periodIdx: number
+  ): number => {
+    let score = 1000;
+    const pList = trackPeriods[block.track];
+    const cOcc = classOccupied.get(block.classId);
+
+    // 1. Spread same subject across different days
+    let sameSubjectOnDay = 0;
+    for (const p of pList) {
+      const sid = cOcc?.get(`${day}_${p.periodIndex}`);
+      if (sid) {
+        const existing = slotById.get(sid);
+        if (existing && existing.subjectId === block.subjectId) {
+          sameSubjectOnDay++;
+        }
+      }
+    }
+    score -= sameSubjectOnDay * 120;
+
+    // 2. Prefer earlier periods
+    score -= periodIdx * 4;
+
+    // 3. Balance teacher daily load
+    for (const tid of block.teacherIds) {
+      const intervals = teacherIntervals.get(tid) ?? [];
+      const dayCount = intervals.filter((iv) => iv.day === day).length;
+      score -= dayCount * 15;
+    }
+
+    if (
+      block.curriculum === 'KP27' &&
+      periodIdx < Math.ceil(pList.length * 0.7)
+    ) {
+      score += 18;
+    }
+
+    score -= ((day * 7 + block.classId.length) % 5) * 2;
+    return score;
+  };
+
+  const placeBlock = (block: TeachingBlock, day: number, periodIdx: number) => {
+    for (let offset = 0; offset < block.length; offset++) {
+      const slot: TimetableSlot = {
+        id: `slot_${block.id}_${offset}_${Math.random().toString(36).slice(2, 7)}`,
+        classId: block.classId,
+        dayIndex: day,
+        periodIndex: periodIdx + offset,
+        mappingId: block.mappingId,
+        subjectId: block.subjectId,
+        teacherIds: [...block.teacherIds],
+        curriculum: block.curriculum,
+        isCoTeaching: block.isCoTeaching,
+        locked: false,
+        slotKind: 'pdp',
+      };
+      markSlotOccupied(slot);
+    }
+  };
+
+  const findBestPlacement = (
+    block: TeachingBlock
+  ): { day: number; period: number; score: number } | null => {
+    const pList = trackPeriods[block.track];
+    let best: { day: number; period: number; score: number } | null = null;
+    for (let d = 0; d < daysCount; d++) {
+      for (let p = 0; p < pList.length; p++) {
+        if (canPlaceBlock(block, d, p)) {
+          const s = scoreCandidate(block, d, p);
+          if (!best || s > best.score) {
+            best = { day: d, period: p, score: s };
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  // Phase 1: Greedy MRV
+  const unplacedBlocks: TeachingBlock[] = [];
+  for (const block of blocks) {
+    const best = findBestPlacement(block);
+    if (best) {
+      placeBlock(block, best.day, best.period);
+    } else if (block.length === 2) {
+      const s1: TeachingBlock = { ...block, id: `${block.id}_s1`, length: 1 };
+      const s2: TeachingBlock = { ...block, id: `${block.id}_s2`, length: 1 };
+      const b1 = findBestPlacement(s1);
+      if (b1) placeBlock(s1, b1.day, b1.period);
+      else unplacedBlocks.push(s1);
+
+      const b2 = findBestPlacement(s2);
+      if (b2) placeBlock(s2, b2.day, b2.period);
+      else unplacedBlocks.push(s2);
+    } else {
+      unplacedBlocks.push(block);
+    }
+  }
+
+  // Phase 2: Swap-Repair pass (respecting locked slots!)
+  const stillUnplaced: TeachingBlock[] = [];
+  for (const block of unplacedBlocks) {
+    let placedViaSwap = false;
+    const pList = trackPeriods[block.track];
+    const cOcc = classOccupied.get(block.classId);
+
+    outer: for (let d = 0; d < daysCount; d++) {
+      const dayLimit = getMaxSlotsForDay(settings, block.track, d);
+      for (let pIdx = 0; pIdx < Math.min(pList.length, dayLimit); pIdx++) {
+        const pInfo = pList[pIdx];
+        if (!pInfo || pInfo.kind === 'rehat') {
+          continue;
+        }
+        if (cOcc?.has(`${d}_${pIdx}`)) continue;
+
+        // Collect overlapping teacher blockers
+        const blockerIds = new Set<string>();
+        for (const tid of block.teacherIds) {
+          const tList = teacherIntervals.get(tid) ?? [];
+          for (const iv of tList) {
+            if (
+              iv.day === d &&
+              intervalsOverlap(
+                iv.start,
+                iv.end,
+                pInfo.startMinutes,
+                pInfo.endMinutes
+              )
+            ) {
+              blockerIds.add(iv.slotId);
+            }
+          }
+        }
+
+        if (blockerIds.size === 1) {
+          const [blockerSlotId] = Array.from(blockerIds);
+          const blockerSlot = slotById.get(blockerSlotId);
+          if (!blockerSlot) continue;
+
+          // Case A: blocker is a rotating PK/Kokurikulum slot -> try swapping teachers with another day in same rotating group!
+          const rotGroup = rotatingGroupBySlotId.get(blockerSlot.id);
+          if (rotGroup && blockerSlot.teacherIds.length === 1) {
+            const partnerSlotIds = rotatingSlotsByGroup.get(rotGroup) ?? [];
+            const blockerTeacherId = blockerSlot.teacherIds[0];
+            const blockerTrack = getTrackForClass(blockerSlot.classId);
+            const blockerPInfo = trackPeriods[blockerTrack][blockerSlot.periodIndex];
+
+            let swapped = false;
+            if (blockerPInfo) {
+              for (const partnerId of partnerSlotIds) {
+                if (partnerId === blockerSlot.id) continue;
+                const partnerSlot = slotById.get(partnerId);
+                if (!partnerSlot || partnerSlot.teacherIds.length !== 1) continue;
+                const partnerTeacherId = partnerSlot.teacherIds[0];
+                if (partnerTeacherId === blockerTeacherId) continue;
+                const partnerPInfo = trackPeriods[blockerTrack][partnerSlot.periodIndex];
+                if (!partnerPInfo) continue;
+
+                // Temporarily swap teacherIds between blockerSlot and partnerSlot
+                unmarkSlot(blockerSlot);
+                unmarkSlot(partnerSlot);
+
+                const blockerCanTakePartner = isTeacherFreeAtInterval(
+                  partnerTeacherId,
+                  blockerSlot.dayIndex,
+                  blockerPInfo.startMinutes,
+                  blockerPInfo.endMinutes
+                );
+                const partnerCanTakeBlocker = isTeacherFreeAtInterval(
+                  blockerTeacherId,
+                  partnerSlot.dayIndex,
+                  partnerPInfo.startMinutes,
+                  partnerPInfo.endMinutes
+                );
+
+                if (blockerCanTakePartner && partnerCanTakeBlocker) {
+                  const newBlocker: TimetableSlot = {
+                    ...blockerSlot,
+                    teacherIds: [partnerTeacherId],
+                  };
+                  const newPartner: TimetableSlot = {
+                    ...partnerSlot,
+                    teacherIds: [blockerTeacherId],
+                  };
+                  markSlotOccupied(newBlocker);
+                  markSlotOccupied(newPartner);
+
+                  if (canPlaceBlock(block, d, pIdx)) {
+                    placeBlock(block, d, pIdx);
+                    placedViaSwap = true;
+                    swapped = true;
+                    break outer;
+                  }
+
+                  unmarkSlot(newBlocker);
+                  unmarkSlot(newPartner);
+                }
+
+                markSlotOccupied(blockerSlot);
+                markSlotOccupied(partnerSlot);
+              }
+            }
+            if (swapped) break outer;
+            continue;
+          }
+
+          if (blockerSlot.locked) continue;
+
+          const blockerTrack = getTrackForClass(blockerSlot.classId);
+          const blockerAsBlock: TeachingBlock = {
+            id: `reloc_${blockerSlot.id}`,
+            mappingId: blockerSlot.mappingId,
+            classId: blockerSlot.classId,
+            track: blockerTrack,
+            subjectId: blockerSlot.subjectId,
+            teacherIds: blockerSlot.teacherIds,
+            curriculum: blockerSlot.curriculum,
+            isCoTeaching: blockerSlot.isCoTeaching,
+            length: 1,
+            priorityScore: 0,
+          };
+
+          unmarkSlot(blockerSlot);
+          const alt = findBestPlacement(blockerAsBlock);
+          if (alt) {
+            placeBlock(blockerAsBlock, alt.day, alt.period);
+            if (canPlaceBlock(block, d, pIdx)) {
+              placeBlock(block, d, pIdx);
+              placedViaSwap = true;
+              break outer;
+            }
+            // Undo alt placement if block still couldn't be placed
+            const placedAlt = slots[slots.length - 1];
+            if (placedAlt) unmarkSlot(placedAlt);
+          }
+
+          // Restore blockerSlot
+          markSlotOccupied(blockerSlot);
+        }
+      }
+    }
+
+    if (!placedViaSwap) {
+      stillUnplaced.push(block);
+    }
+  }
+
+  // Summarize unplaced items
+  const unplacedMap = new Map<string, UnplacedMappingInfo>();
+  for (const b of stillUnplaced) {
+    const cls = classMap.get(b.classId);
+    const subj = subjectMap.get(b.subjectId);
+    const tNames = b.teacherIds.map((tid) => teacherMap.get(tid)?.name ?? 'Guru');
+    const existing = unplacedMap.get(b.mappingId);
+    if (existing) {
+      existing.remainingPeriods += b.length;
+    } else {
+      const cLoad = classLoad.get(b.classId) ?? 0;
+      const availablePdpPerDay = trackPeriods[b.track].filter(
+        (p) => p.kind === 'pdp'
+      ).length;
+      const totalAvailable = daysCount * availablePdpPerDay;
+      const reason =
+        cLoad > totalAvailable
+          ? `Jumlah waktu kelas (${cLoad}) melebihi slot PdP yang ada (${totalAvailable}).`
+          : 'Kekangan pertindihan masa guru dengan kelas lain atau slot terkunci.';
+      unplacedMap.set(b.mappingId, {
+        mappingId: b.mappingId,
+        className: cls?.name ?? 'Kelas',
+        subjectName: subj?.name ?? 'Subjek',
+        teacherNames: tNames,
+        curriculum: b.curriculum,
+        remainingPeriods: b.length,
+        reason,
+      });
+    }
+  }
+
+  const curriculumBreakdown: GenerationReport['curriculumBreakdown'] = {
+    KP27: { classes: 0, mappings: 0, periods: 0, coTeachingMappings: 0 },
+    KSSR: { classes: 0, mappings: 0, periods: 0, coTeachingMappings: 0 },
+    KSSM: { classes: 0, mappings: 0, periods: 0, coTeachingMappings: 0 },
+  };
+
+  const classByCurr: Record<CurriculumType, Set<string>> = {
+    KP27: new Set(),
+    KSSR: new Set(),
+    KSSM: new Set(),
+  };
+
+  for (const m of mappings) {
+    const subj = subjectMap.get(m.subjectId);
+    const periodsCount = expandMappingToPeriods(m, subj).length;
+    const isCo =
+      getEffectiveMultiTeacherMode(m, subj) === 'co_teaching' &&
+      m.teacherAssignments.filter((a) => a.teacherId && a.periodsPerWeek > 0)
+        .length >= 2;
+    classByCurr[m.curriculum].add(m.classId);
+    curriculumBreakdown[m.curriculum].mappings += 1;
+    curriculumBreakdown[m.curriculum].periods += periodsCount;
+    if (isCo) curriculumBreakdown[m.curriculum].coTeachingMappings += 1;
+  }
+
+  (['KP27', 'KSSR', 'KSSM'] as CurriculumType[]).forEach((curr) => {
+    curriculumBreakdown[curr].classes = classByCurr[curr].size;
+  });
+
+  const unplacedTotal = stillUnplaced.reduce((sum, b) => sum + b.length, 0);
+  const placedPeriodsCount = Math.max(0, requestedPeriods - unplacedTotal);
+
+  return {
+    timetable: slots,
+    report: {
+      placedPeriods: placedPeriodsCount,
+      requestedPeriods,
+      lockedPreservedCount,
+      unplacedItems: Array.from(unplacedMap.values()),
+      curriculumBreakdown,
+      generatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function detectAllClashes(
+  timetable: TimetableSlot[],
+  teachers: Teacher[],
+  classes: SchoolClass[],
+  settings: SchoolSettings
+): ClashInfo[] {
+  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const dayNames = getDayNames(settings.dayPattern);
+
+  const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
+  const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
+
+  // Build per-teacher list of (slot, interval)
+  const byTeacher = new Map<
+    string,
+    { slot: TimetableSlot; start: number; end: number; label: string }[]
+  >();
+
+  for (const slot of timetable) {
+    if (slot.teacherIds.length === 0) continue;
+    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    if (!iv) continue;
+
+    for (const tid of slot.teacherIds) {
+      if (!tid) continue;
+      const list = byTeacher.get(tid) ?? [];
+      list.push({
+        slot,
+        start: iv.startMinutes,
+        end: iv.endMinutes,
+        label: iv.label,
+      });
+      byTeacher.set(tid, list);
+    }
+  }
+
+  const clashes: ClashInfo[] = [];
+  const seenKey = new Set<string>();
+
+  for (const [tid, entries] of byTeacher.entries()) {
+    for (let i = 0; i < entries.length; i++) {
+      const a = entries[i];
+      const conflictingClasses: { id: string; name: string }[] = [];
+
+      for (let j = 0; j < entries.length; j++) {
+        if (i === j) continue;
+        const b = entries[j];
+        if (
+          a.slot.dayIndex === b.slot.dayIndex &&
+          a.slot.classId !== b.slot.classId &&
+          intervalsOverlap(a.start, a.end, b.start, b.end)
+        ) {
+          const cName = classMap.get(b.slot.classId)?.name ?? 'Kelas Lain';
+          if (!conflictingClasses.some((x) => x.id === b.slot.classId)) {
+            conflictingClasses.push({ id: b.slot.classId, name: cName });
+          }
+        }
+      }
+
+      if (conflictingClasses.length > 0) {
+        const dedupe = `${a.slot.id}__${tid}`;
+        if (seenKey.has(dedupe)) continue;
+        seenKey.add(dedupe);
+
+        const tName = teacherMap.get(tid)?.name ?? 'Guru';
+        const dayName =
+          dayNames[a.slot.dayIndex] ?? `Hari ${a.slot.dayIndex + 1}`;
+        clashes.push({
+          slotId: a.slot.id,
+          teacherId: tid,
+          teacherName: tName,
+          dayIndex: a.slot.dayIndex,
+          periodIndex: a.slot.periodIndex,
+          conflictingClassIds: conflictingClasses.map((x) => x.id),
+          conflictingClassNames: conflictingClasses.map((x) => x.name),
+          message: `${tName} bertembung masa pada ${dayName} (${a.label}) bersama kelas ${conflictingClasses
+            .map((x) => x.name)
+            .join(', ')}`,
+        });
+      }
+    }
+  }
+
+  return clashes;
+}
+
+export function previewMoveClashes(params: {
+  timetable: TimetableSlot[];
+  movingSlot: TimetableSlot;
+  targetClassId: string;
+  targetDay: number;
+  targetPeriod: number;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  settings: SchoolSettings;
+}): ClashInfo[] {
+  const {
+    timetable,
+    movingSlot,
+    targetClassId,
+    targetDay,
+    targetPeriod,
+    teachers,
+    classes,
+    settings,
+  } = params;
+
+  const targetSlot = timetable.find(
+    (s) =>
+      s.classId === targetClassId &&
+      s.dayIndex === targetDay &&
+      s.periodIndex === targetPeriod
+  );
+
+  const simulated = timetable.map((s) => {
+    if (s.id === movingSlot.id) {
+      return {
+        ...s,
+        classId: targetClassId,
+        dayIndex: targetDay,
+        periodIndex: targetPeriod,
+      };
+    }
+    if (targetSlot && s.id === targetSlot.id) {
+      return {
+        ...s,
+        classId: movingSlot.classId,
+        dayIndex: movingSlot.dayIndex,
+        periodIndex: movingSlot.periodIndex,
+      };
+    }
+    return s;
+  });
+
+  const allClashes = detectAllClashes(simulated, teachers, classes, settings);
+  return allClashes.filter(
+    (c) =>
+      c.slotId === movingSlot.id ||
+      (targetSlot && c.slotId === targetSlot.id) ||
+      (c.dayIndex === targetDay && c.periodIndex === targetPeriod)
+  );
+}
+
+export function generateDailyRelief(params: {
+  date: string;
+  dayIndex: number;
+  absentTeacherIds: string[];
+  settings: SchoolSettings;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  timetable: TimetableSlot[];
+  existingReliefByDate: Record<string, ReliefAssignment[]>;
+}): ReliefAssignment[] {
+  const {
+    date,
+    dayIndex,
+    absentTeacherIds,
+    settings,
+    teachers,
+    classes,
+    timetable,
+    existingReliefByDate,
+  } = params;
+
+  if (absentTeacherIds.length === 0) return [];
+
+  const absentSet = new Set(absentTeacherIds);
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
+  const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
+
+  // Historical relief count across other dates for fairness
+  const historicalReliefCount = new Map<string, number>();
+  for (const [dStr, list] of Object.entries(existingReliefByDate)) {
+    if (dStr === date) continue;
+    for (const r of list) {
+      if (r.reliefTeacherId) {
+        historicalReliefCount.set(
+          r.reliefTeacherId,
+          (historicalReliefCount.get(r.reliefTeacherId) ?? 0) + 1
+        );
+      }
+    }
+  }
+
+  // Daily teaching count & intervals on `dayIndex` for each teacher
+  const teacherDayIntervals = new Map<
+    string,
+    { start: number; end: number }[]
+  >();
+  const teacherWeeklyCount = new Map<string, number>();
+
+  for (const slot of timetable) {
+    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    for (const tid of slot.teacherIds) {
+      if (!tid) continue;
+      teacherWeeklyCount.set(tid, (teacherWeeklyCount.get(tid) ?? 0) + 1);
+      if (slot.dayIndex === dayIndex && iv) {
+        const list = teacherDayIntervals.get(tid) ?? [];
+        list.push({ start: iv.startMinutes, end: iv.endMinutes });
+        teacherDayIntervals.set(tid, list);
+      }
+    }
+  }
+
+  // Relief assignments already placed on `date`
+  const assignedReliefIntervals = new Map<
+    string,
+    { start: number; end: number }[]
+  >();
+  const dailyReliefCount = new Map<string, number>();
+
+  // Find slots on `dayIndex` where an absent teacher is scheduled
+  const affectedSlots = timetable
+    .filter(
+      (s) =>
+        s.dayIndex === dayIndex &&
+        (s.slotKind ?? 'pdp') !== 'perhimpunan' &&
+        s.teacherIds.some((tid) => absentSet.has(tid))
+    )
+    .sort((a, b) => a.periodIndex - b.periodIndex);
+
+  const assignments: ReliefAssignment[] = [];
+
+  for (const slot of affectedSlots) {
+    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    if (!iv) continue;
+
+    const absentInSlot = slot.teacherIds.filter((tid) => absentSet.has(tid));
+    const presentCoTeachers = slot.teacherIds.filter(
+      (tid) => !absentSet.has(tid)
+    );
+
+    for (const absentTid of absentInSlot) {
+      // Find all present teachers who have NO overlapping PdP and NO overlapping relief at [iv.startMinutes, iv.endMinutes)
+      const candidates = teachers.filter((t) => {
+        if (absentSet.has(t.id)) return false;
+
+        const dayIvs = teacherDayIntervals.get(t.id) ?? [];
+        if (
+          dayIvs.some((dIv) =>
+            intervalsOverlap(dIv.start, dIv.end, iv.startMinutes, iv.endMinutes)
+          )
+        ) {
+          return false;
+        }
+
+        const relIvs = assignedReliefIntervals.get(t.id) ?? [];
+        if (
+          relIvs.some((rIv) =>
+            intervalsOverlap(rIv.start, rIv.end, iv.startMinutes, iv.endMinutes)
+          )
+        ) {
+          return false;
+        }
+
+        return true;
+      });
+
+      // Rank candidates fairly: fewest reliefs today, fewest historical reliefs, fewest classes today, lightest weekly load
+      candidates.sort((a, b) => {
+        const ra = dailyReliefCount.get(a.id) ?? 0;
+        const rb = dailyReliefCount.get(b.id) ?? 0;
+        if (ra !== rb) return ra - rb;
+
+        const ha = historicalReliefCount.get(a.id) ?? 0;
+        const hb = historicalReliefCount.get(b.id) ?? 0;
+        if (ha !== hb) return ha - hb;
+
+        const da = (teacherDayIntervals.get(a.id) ?? []).length;
+        const db = (teacherDayIntervals.get(b.id) ?? []).length;
+        if (da !== db) return da - db;
+
+        const wa = teacherWeeklyCount.get(a.id) ?? 0;
+        const wb = teacherWeeklyCount.get(b.id) ?? 0;
+        return wa - wb;
+      });
+
+      const chosen = candidates[0] ?? null;
+      if (chosen) {
+        dailyReliefCount.set(chosen.id, (dailyReliefCount.get(chosen.id) ?? 0) + 1);
+        const relList = assignedReliefIntervals.get(chosen.id) ?? [];
+        relList.push({ start: iv.startMinutes, end: iv.endMinutes });
+        assignedReliefIntervals.set(chosen.id, relList);
+      }
+
+      assignments.push({
+        id: `rel_${date}_${slot.id}_${absentTid}`,
+        date,
+        dayIndex,
+        slotId: slot.id,
+        classId: slot.classId,
+        periodIndex: slot.periodIndex,
+        timeLabel: iv.label,
+        curriculum: slot.curriculum,
+        subjectId: slot.subjectId,
+        absentTeacherId: absentTid,
+        reliefTeacherId: chosen ? chosen.id : null,
+        note:
+          presentCoTeachers.length > 0
+            ? 'Co-Teaching (rakan guru masih hadir)'
+            : undefined,
+      });
+    }
+  }
+
+  return assignments;
+}

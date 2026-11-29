@@ -1,0 +1,218 @@
+export type SchoolLevel = 'rendah' | 'menengah';
+
+export type CurriculumType = 'KP27' | 'KSSR' | 'KSSM';
+
+export type ScheduleTrack = 'KP27' | 'KSSR_KSSM';
+
+export type DayPattern = 'isnin-jumaat' | 'ahad-khamis';
+
+export type SlotKind =
+  | 'pdp'
+  | 'rehat'
+  | 'perhimpunan'
+  | 'pembentukan_karakter'
+  | 'kokurikulum'
+  | 'literasi'
+  | 'numerasi';
+
+export type SubjectIconKey =
+  | 'book'
+  | 'calculator'
+  | 'flask'
+  | 'globe'
+  | 'palette'
+  | 'music'
+  | 'laptop'
+  | 'heart'
+  | 'leaf'
+  | 'trophy'
+  | 'languages'
+  | 'compass';
+
+export type SidebarTabId =
+  | 'tetapan'
+  | 'guru'
+  | 'kelas'
+  | 'subjek'
+  | 'pemetaan'
+  | 'jadual-induk'
+  | 'jadual-kelas'
+  | 'jadual-guru'
+  | 'e-relief';
+
+export interface DailySlotTemplate {
+  id: string;
+  slotNumber: number; // 1-based visual number
+  durationMinutes: number;
+  kind: SlotKind;
+  label?: string;
+  /** Optional default teachers when kind is pembentukan_karakter, kokurikulum, literasi, numerasi, or pdp */
+  defaultTeacherIds?: string[];
+  /** How multiple default teachers are scheduled across days ('agihan' = 1 teacher/day rotated smartly, 'co_teaching' = all together) */
+  defaultTeacherMode?: 'agihan' | 'co_teaching';
+  /** Optional class filter when kind is kokurikulum (empty = all classes in track) */
+  defaultClassIds?: string[];
+  /** Optional pre-lock for specific day (0..4) or -1 for all days */
+  lockedSubjectByDay?: Record<
+    number,
+    {
+      kind:
+        | 'perhimpunan'
+        | 'pdp'
+        | 'pembentukan_karakter'
+        | 'kokurikulum'
+        | 'literasi'
+        | 'numerasi';
+      subjectId?: string;
+      teacherIds?: string[];
+      teacherMode?: 'agihan' | 'co_teaching';
+      classIds?: string[];
+    }
+  >;
+}
+
+export interface SchoolSettings {
+  schoolName: string;
+  schoolLevel: SchoolLevel;
+  dayPattern: DayPattern;
+  startTime: string; // HH:mm e.g. "07:30"
+  periodDurationMinutes: number;
+  periodsPerDay: number;
+  recessAfterPeriod: number;
+  recessDurationMinutes: number;
+  /** Separate customizable slot structure for KP27 vs KSSR/KSSM */
+  kp27Slots: DailySlotTemplate[];
+  kssrKssmSlots: DailySlotTemplate[];
+  /** Per-day active slot limit (dayIndex 0..4 -> count of slots, e.g. early dismissal on Friday) */
+  kp27MaxSlotsByDay: Record<number, number>;
+  kssrKssmMaxSlotsByDay: Record<number, number>;
+}
+
+export interface Teacher {
+  id: string;
+  name: string;
+  code: string;
+  maxPeriodsPerWeek: number;
+  avatarColor: string;
+}
+
+export interface SchoolClass {
+  id: string;
+  name: string;
+  levelNumber: number; // 1-6 (Tahun 1-6 / Tingkatan 1-6)
+  defaultCurriculum: CurriculumType;
+}
+
+export interface Subject {
+  id: string;
+  name: string;
+  code: string;
+  color: string;
+  iconKey: SubjectIconKey;
+}
+
+export interface TeacherAssignment {
+  teacherId: string;
+  periodsPerWeek: number;
+}
+
+export interface SubjectMapping {
+  id: string;
+  subjectId: string;
+  classId: string;
+  curriculum: CurriculumType;
+  teacherAssignments: TeacherAssignment[];
+  /** 'co_teaching' = teachers enter together; 'agihan' = split/rotated across different slots/days */
+  multiTeacherMode?: 'co_teaching' | 'agihan';
+  preferDoublePeriod: boolean;
+}
+
+export interface TimetableSlot {
+  id: string;
+  classId: string;
+  dayIndex: number; // 0..4
+  periodIndex: number; // 0-based index into track's DailySlotTemplate[]
+  mappingId: string;
+  subjectId: string; // empty string if perhimpunan / pembentukan_karakter without subject
+  teacherIds: string[]; // empty [] if locked perhimpunan without teacher
+  curriculum: CurriculumType;
+  isCoTeaching: boolean;
+  locked?: boolean;
+  slotKind?: SlotKind; // defaults to 'pdp'
+  customLabel?: string; // e.g., 'Perhimpunan Rasmi', 'Pembentukan Karakter'
+}
+
+export interface ClashInfo {
+  slotId: string;
+  teacherId: string;
+  teacherName: string;
+  dayIndex: number;
+  periodIndex: number;
+  conflictingClassIds: string[];
+  conflictingClassNames: string[];
+  message: string;
+}
+
+export interface UnplacedMappingInfo {
+  mappingId: string;
+  className: string;
+  subjectName: string;
+  teacherNames: string[];
+  curriculum: CurriculumType;
+  remainingPeriods: number;
+  reason: string;
+}
+
+export interface GenerationReport {
+  placedPeriods: number;
+  requestedPeriods: number;
+  lockedPreservedCount: number;
+  unplacedItems: UnplacedMappingInfo[];
+  curriculumBreakdown: Record<
+    CurriculumType,
+    {
+      classes: number;
+      mappings: number;
+      periods: number;
+      coTeachingMappings: number;
+    }
+  >;
+  generatedAt: string;
+}
+
+export interface AbsentTeacherEntry {
+  reason: string;
+}
+
+export interface DailyAttendanceRecord {
+  date: string; // YYYY-MM-DD
+  dayIndexOverride?: number;
+  absentTeachers: Record<string, AbsentTeacherEntry>;
+}
+
+export interface ReliefAssignment {
+  id: string;
+  date: string; // YYYY-MM-DD
+  dayIndex: number;
+  slotId: string;
+  classId: string;
+  periodIndex: number;
+  timeLabel: string;
+  curriculum: CurriculumType;
+  subjectId: string;
+  absentTeacherId: string;
+  reliefTeacherId: string | null;
+  note?: string;
+}
+
+export interface AppState {
+  settings: SchoolSettings;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  subjects: Subject[];
+  mappings: SubjectMapping[];
+  timetable: TimetableSlot[];
+  lastReport: GenerationReport | null;
+  attendanceByDate: Record<string, DailyAttendanceRecord>;
+  reliefByDate: Record<string, ReliefAssignment[]>;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SusunWaktu — Penjana Jadual Waktu Sekolah",
+  "description": "Sistem penjana jadual waktu automatik untuk sekolah rendah dan sekolah menengah dengan pemetaan subjek, co-teaching, KP27/KSSR/KSSM, drag-and-drop jadual induk, serta eksport PDF dan Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

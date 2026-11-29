@@ -1,0 +1,749 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ClashInfo,
+  SchoolClass,
+  SchoolSettings,
+  Subject,
+  SubjectMapping,
+  Teacher,
+  TimetableSlot,
+} from '../types/timetable';
+import {
+  PeriodTimeInfo,
+  computeTrackPeriodTimes,
+  getDayNames,
+  getMaxSlotsForDay,
+  getTrackForCurriculum,
+} from '../utils/timeSlots';
+import { previewMoveClashes } from '../utils/scheduler';
+import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
+import { SlotEditorModal } from './SlotEditorModal';
+import {
+  AlertTriangle,
+  FileSpreadsheet,
+  FileText,
+  GripVertical,
+  Lock,
+  Plus,
+  Printer,
+  RotateCcw,
+  Users,
+} from 'lucide-react';
+
+interface ClassTimetableViewProps {
+  settings: SchoolSettings;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  subjects: Subject[];
+  mappings: SubjectMapping[];
+  timetable: TimetableSlot[];
+  clashes: ClashInfo[];
+  onMoveOrSwapSlot: (
+    movingSlotId: string,
+    targetDay: number,
+    targetPeriod: number
+  ) => void;
+  onSaveManualSlot: (slot: TimetableSlot) => void;
+  onClearManualSlot: (slotId: string) => void;
+  onToggleLockSlot: (slotId: string) => void;
+  onUndoLastMove: () => void;
+  canUndo: boolean;
+  onExportClassPDF: (classId: string | 'ALL') => void;
+  onExportExcel: () => void;
+}
+
+export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
+  settings,
+  teachers,
+  classes,
+  subjects,
+  mappings,
+  timetable,
+  clashes,
+  onMoveOrSwapSlot,
+  onSaveManualSlot,
+  onClearManualSlot,
+  onToggleLockSlot,
+  onUndoLastMove,
+  canUndo,
+  onExportClassPDF,
+  onExportExcel,
+}) => {
+  const [selectedClassId, setSelectedClassId] = useState<string>(
+    classes[0]?.id ?? ''
+  );
+  const [editingCell, setEditingCell] = useState<{
+    dayIndex: number;
+    period: PeriodTimeInfo;
+    existingSlot: TimetableSlot | null;
+  } | null>(null);
+  const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
+  const [hoverTarget, setHoverTarget] = useState<{
+    dayIndex: number;
+    periodIndex: number;
+  } | null>(null);
+  const [dropWarning, setDropWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      classes.length > 0 &&
+      !classes.some((c) => c.id === selectedClassId)
+    ) {
+      setSelectedClassId(classes[0].id);
+    }
+  }, [classes, selectedClassId]);
+
+  const days = getDayNames(settings.dayPattern);
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+  const clashSlotIds = new Set(clashes.map((c) => c.slotId));
+
+  const selectedClass = classes.find((c) => c.id === selectedClassId) ?? null;
+  const track = selectedClass
+    ? getTrackForCurriculum(selectedClass.defaultCurriculum)
+    : 'KSSR_KSSM';
+  const periods = computeTrackPeriodTimes(settings, track);
+  const classSlots = timetable.filter((s) => s.classId === selectedClassId);
+  const classSlotIdSet = new Set(classSlots.map((s) => s.id));
+  const classClashes = clashes.filter((c) => classSlotIdSet.has(c.slotId));
+
+  const draggedSlot = draggedSlotId
+    ? classSlots.find((s) => s.id === draggedSlotId) ?? null
+    : null;
+
+  const hoverClashes: ClashInfo[] =
+    draggedSlot &&
+    hoverTarget &&
+    (hoverTarget.dayIndex !== draggedSlot.dayIndex ||
+      hoverTarget.periodIndex !== draggedSlot.periodIndex)
+      ? previewMoveClashes({
+          timetable,
+          movingSlot: draggedSlot,
+          targetClassId: draggedSlot.classId,
+          targetDay: hoverTarget.dayIndex,
+          targetPeriod: hoverTarget.periodIndex,
+          teachers,
+          classes,
+          settings,
+        })
+      : [];
+
+  const handleDropOnCell = (dayIndex: number, period: PeriodTimeInfo) => {
+    if (!draggedSlot || !selectedClass) return;
+    if (period.kind === 'rehat') {
+      setDropWarning('Slot tidak boleh diletakkan ke dalam waktu REHAT.');
+      setDraggedSlotId(null);
+      setHoverTarget(null);
+      return;
+    }
+    const dayLimit = getMaxSlotsForDay(settings, track, dayIndex);
+    if (period.periodIndex >= dayLimit) {
+      setDropWarning(
+        'Slot ini melebihi had waktu hari pulang awal yang ditetapkan.'
+      );
+      setDraggedSlotId(null);
+      setHoverTarget(null);
+      return;
+    }
+    if (
+      draggedSlot.dayIndex === dayIndex &&
+      draggedSlot.periodIndex === period.periodIndex
+    ) {
+      setDraggedSlotId(null);
+      setHoverTarget(null);
+      return;
+    }
+
+    const predicted = previewMoveClashes({
+      timetable,
+      movingSlot: draggedSlot,
+      targetClassId: selectedClass.id,
+      targetDay: dayIndex,
+      targetPeriod: period.periodIndex,
+      teachers,
+      classes,
+      settings,
+    });
+
+    onMoveOrSwapSlot(draggedSlot.id, dayIndex, period.periodIndex);
+
+    if (predicted.length > 0) {
+      setDropWarning(
+        `AMARAN PERTEMBUNGAN GURU: ${predicted
+          .map((c) => c.message)
+          .slice(0, 2)
+          .join(' | ')}`
+      );
+    } else {
+      setDropWarning(null);
+    }
+
+    setDraggedSlotId(null);
+    setHoverTarget(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="no-print flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200">
+        <div className="flex items-center gap-3">
+          <CutePanelIcon kind="jadual-kelas" active />
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">Jadual Kelas</h2>
+            <p className="text-sm text-slate-500">
+              Seret & lepas (drag & drop) atau klik petak untuk sunting/kunci slot. Semua perubahan turut dikemas kini terus dalam Jadual Individu Guru.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                onUndoLastMove();
+                setDropWarning(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Undur Gerakan
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!selectedClass || timetable.length === 0}
+            onClick={() => onExportClassPDF(selectedClassId)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          >
+            <FileText className="w-3.5 h-3.5 text-red-600" />
+            PDF Kelas Ini
+          </button>
+          <button
+            type="button"
+            disabled={classes.length === 0 || timetable.length === 0}
+            onClick={() => onExportClassPDF('ALL')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          >
+            <FileText className="w-3.5 h-3.5 text-blue-600" />
+            PDF Semua Kelas
+          </button>
+          <button
+            type="button"
+            disabled={timetable.length === 0}
+            onClick={onExportExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            Eksport Excel
+          </button>
+          <button
+            type="button"
+            disabled={!selectedClass || timetable.length === 0}
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Cetak
+          </button>
+        </div>
+      </div>
+
+      {classes.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
+          <p className="text-sm font-semibold text-slate-900">
+            Tiada kelas berdaftar
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            Daftar kelas di panel Daftar Kelas dan jana jadual terlebih dahulu.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="no-print bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <label className="text-xs font-semibold text-slate-700">
+                Pilih Kelas:
+              </label>
+              <select
+                value={selectedClassId}
+                onChange={(e) => {
+                  setSelectedClassId(e.target.value);
+                  setDropWarning(null);
+                  setDraggedSlotId(null);
+                  setHoverTarget(null);
+                }}
+                className="px-3.5 py-2 text-sm font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.defaultCurriculum})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="text-xs font-mono-tabular text-slate-600">
+              Jumlah slot diisi:{' '}
+              <strong className="text-slate-900">{classSlots.length}</strong>
+              {' · '}
+              <span className="text-amber-700 font-semibold">
+                {classSlots.filter((s) => s.locked).length} dikunci
+              </span>
+            </div>
+          </div>
+
+          {(classClashes.length > 0 || dropWarning) && (
+            <div
+              role="alert"
+              className="no-print bg-red-50 border border-red-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-red-900">
+                    Amaran Pertembungan Masa Guru ({classClashes.length} slot dalam kelas ini)
+                  </h3>
+                  {dropWarning && (
+                    <p className="text-xs font-semibold text-red-800">
+                      {dropWarning}
+                    </p>
+                  )}
+                  {classClashes.length > 0 && (
+                    <ul className="text-xs text-red-800 space-y-0.5 list-disc list-inside">
+                      {Array.from(new Set(classClashes.map((c) => c.message)))
+                        .slice(0, 4)
+                        .map((msg, i) => (
+                          <li key={i}>{msg}</li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUndoLastMove();
+                    setDropWarning(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-300 rounded-lg hover:bg-red-100 shrink-0 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Undur ke Susunan Asal
+                </button>
+              )}
+            </div>
+          )}
+
+          {hoverClashes.length > 0 && (
+            <div className="no-print bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Perhatian jika dilepaskan di sini: {hoverClashes[0].message}
+              </span>
+            </div>
+          )}
+
+          {selectedClass && (
+            <div className="print-area bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Jadual Kelas: {selectedClass.name}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {settings.schoolName ? `${settings.schoolName} · ` : ''}
+                    Aliran {selectedClass.defaultCurriculum} (Susunan{' '}
+                    {track === 'KP27' ? 'KP27' : 'KSSR/KSSM'})
+                  </p>
+                </div>
+                <span className="no-print text-xs text-slate-500">
+                  Seret & lepas kad untuk pindah/tukar masa · Klik petak untuk sunting/kunci
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr
+                      className={`text-white ${
+                        track === 'KP27' ? 'bg-indigo-700' : 'bg-blue-700'
+                      }`}
+                    >
+                      <th className="px-2.5 py-2 text-left font-bold border-r border-white/20 w-20 min-w-[80px]">
+                        Hari / Slot
+                      </th>
+                      {periods.map((p) => {
+                        const allDayKind = p.lockedSubjectByDay?.[-1]?.kind;
+                        const hasSpecificOnly =
+                          Boolean(
+                            p.lockedSubjectByDay &&
+                              Object.keys(p.lockedSubjectByDay).length > 0
+                          ) && !allDayKind;
+                        const colHeaderKind =
+                          p.kind === 'rehat'
+                            ? 'rehat'
+                            : allDayKind
+                            ? allDayKind
+                            : hasSpecificOnly
+                            ? 'pdp'
+                            : p.kind === 'pembentukan_karakter' ||
+                              p.kind === 'literasi' ||
+                              p.kind === 'numerasi'
+                            ? p.kind
+                            : 'pdp';
+                        return (
+                          <th
+                            key={p.id}
+                            className={`px-1.5 py-2 text-center font-bold border-r border-white/20 ${
+                              colHeaderKind === 'rehat'
+                                ? 'bg-amber-500 w-14 min-w-[54px]'
+                                : colHeaderKind === 'pembentukan_karakter'
+                                ? 'bg-indigo-800 min-w-[78px]'
+                                : colHeaderKind === 'literasi'
+                                ? 'bg-sky-700 min-w-[78px]'
+                                : colHeaderKind === 'numerasi'
+                                ? 'bg-violet-700 min-w-[78px]'
+                                : colHeaderKind === 'kokurikulum'
+                                ? 'bg-emerald-700 min-w-[78px]'
+                                : colHeaderKind === 'perhimpunan'
+                                ? 'bg-teal-700 min-w-[68px]'
+                                : 'min-w-[80px]'
+                            }`}
+                          >
+                            <div className="text-[11px]">
+                              {colHeaderKind === 'rehat'
+                                ? 'REHAT'
+                                : `Slot ${p.periodNumber}`}
+                            </div>
+                            <div className="text-[9.5px] font-mono-tabular font-normal opacity-90">
+                              {p.start}-{p.end}
+                            </div>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {days.map((dayName, dayIndex) => {
+                      const dayLimit = getMaxSlotsForDay(
+                        settings,
+                        track,
+                        dayIndex
+                      );
+                      return (
+                        <tr key={dayName} className="hover:bg-slate-50/50">
+                          <td className="px-2.5 py-2 font-bold text-slate-900 bg-slate-50 border-r border-slate-200">
+                            <div className="text-xs">{dayName}</div>
+                          </td>
+                          {periods.map((p) => {
+                            if (p.periodIndex >= dayLimit) {
+                              return (
+                                <td
+                                  key={p.id}
+                                  className="bg-slate-100/90 border-r border-slate-200 text-center text-[10px] font-semibold text-slate-400 select-none align-middle"
+                                  title={`Slot di luar had (${dayLimit} slot pada ${dayName})`}
+                                >
+                                  Pulang Awal
+                                </td>
+                              );
+                            }
+
+                            if (p.kind === 'rehat') {
+                              return (
+                                <td
+                                  key={p.id}
+                                  className="bg-amber-50 border-r border-slate-200 text-center text-[10px] font-bold text-amber-800"
+                                >
+                                  REHAT
+                                </td>
+                              );
+                            }
+
+                            const slot = classSlots.find(
+                              (s) =>
+                                s.dayIndex === dayIndex &&
+                                s.periodIndex === p.periodIndex
+                            );
+                            const subj = slot?.subjectId
+                              ? subjectMap.get(slot.subjectId)
+                              : undefined;
+                            const slotTeachers = slot
+                              ? slot.teacherIds
+                                  .map((tid) => teacherMap.get(tid))
+                                  .filter((t): t is Teacher => Boolean(t))
+                              : [];
+                            const tCodes = slotTeachers.map(
+                              (t) => t.code || t.name.split(' ')[0]
+                            );
+                            const isClash = slot
+                              ? clashSlotIds.has(slot.id)
+                              : false;
+                            const isPerhimpunan =
+                              slot?.slotKind === 'perhimpunan';
+                            const isPk =
+                              slot?.slotKind === 'pembentukan_karakter';
+                            const isLit = slot?.slotKind === 'literasi';
+                            const isNum = slot?.slotKind === 'numerasi';
+                            const isKoko =
+                              slot?.slotKind === 'kokurikulum';
+                            const isCoTeachCard =
+                              Boolean(slot?.isCoTeaching) &&
+                              slotTeachers.length >= 2;
+
+                            const isHovered =
+                              hoverTarget &&
+                              hoverTarget.dayIndex === dayIndex &&
+                              hoverTarget.periodIndex === p.periodIndex;
+                            const hasHoverClash =
+                              isHovered && hoverClashes.length > 0;
+
+                            return (
+                              <td
+                                key={p.id}
+                                onDragOver={(e) => {
+                                  if (draggedSlot) {
+                                    e.preventDefault();
+                                    setHoverTarget({
+                                      dayIndex,
+                                      periodIndex: p.periodIndex,
+                                    });
+                                  }
+                                }}
+                                onDragLeave={() => {
+                                  if (isHovered) setHoverTarget(null);
+                                }}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  handleDropOnCell(dayIndex, p);
+                                }}
+                                onClick={() =>
+                                  setEditingCell({
+                                    dayIndex,
+                                    period: p,
+                                    existingSlot: slot ?? null,
+                                  })
+                                }
+                                className={`p-1 border-r border-slate-200 align-middle cursor-pointer transition-colors ${
+                                  hasHoverClash
+                                    ? 'bg-red-100 ring-2 ring-inset ring-red-500'
+                                    : isHovered
+                                    ? 'bg-blue-100/70 ring-2 ring-inset ring-blue-500'
+                                    : isClash
+                                    ? 'bg-red-50 hover:bg-red-100/70'
+                                    : isPerhimpunan
+                                    ? 'bg-teal-50/70 hover:bg-teal-100/60'
+                                    : isPk
+                                    ? 'bg-indigo-50/70 hover:bg-indigo-100/60'
+                                    : isLit
+                                    ? 'bg-sky-50/70 hover:bg-sky-100/60'
+                                    : isNum
+                                    ? 'bg-violet-50/70 hover:bg-violet-100/60'
+                                    : isKoko
+                                    ? 'bg-emerald-50/70 hover:bg-emerald-100/60'
+                                    : isCoTeachCard
+                                    ? 'bg-indigo-50/30 hover:bg-indigo-50/60'
+                                    : draggedSlot
+                                    ? 'bg-blue-50/25 hover:bg-blue-50/50'
+                                    : 'hover:bg-blue-50/40'
+                                }`}
+                              >
+                                {slot ? (
+                                  <div
+                                    draggable
+                                    onDragStart={(e) => {
+                                      e.stopPropagation();
+                                      setDraggedSlotId(slot.id);
+                                      setDropWarning(null);
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggedSlotId(null);
+                                      setHoverTarget(null);
+                                    }}
+                                    className="group relative rounded-md px-1.5 py-1 cursor-grab active:cursor-grabbing select-none"
+                                  >
+                                    <div className="flex items-center gap-0.5 absolute top-0.5 right-0.5">
+                                      {isClash && (
+                                        <AlertTriangle className="w-3 h-3 text-red-600" />
+                                      )}
+                                      <GripVertical className="no-print w-2.5 h-2.5 opacity-0 group-hover:opacity-100 text-slate-300" />
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onToggleLockSlot(slot.id);
+                                        }}
+                                        title={
+                                          slot.locked
+                                            ? 'Slot dikunci'
+                                            : 'Kunci slot'
+                                        }
+                                        className={`no-print p-0.5 rounded ${
+                                          slot.locked
+                                            ? 'text-amber-600'
+                                            : 'opacity-0 group-hover:opacity-100 text-slate-300 hover:text-amber-600'
+                                        }`}
+                                      >
+                                        <Lock className="w-2.5 h-2.5" />
+                                      </button>
+                                    </div>
+
+                                    <div className="flex items-center justify-center gap-1 px-2 pt-0.5">
+                                      {subj && (
+                                        <CuteSubjectIcon
+                                          iconKey={subj.iconKey}
+                                          color={
+                                            isClash ? '#DC2626' : subj.color
+                                          }
+                                          size={13}
+                                        />
+                                      )}
+                                      <span
+                                        className="font-extrabold text-sm tracking-tight text-slate-900 leading-tight text-center truncate"
+                                        title={
+                                          isPerhimpunan
+                                            ? 'Perhimpunan (PER)'
+                                            : subj?.name || slot.customLabel
+                                        }
+                                      >
+                                        {subj
+                                          ? subj.code || subj.name
+                                          : isPerhimpunan
+                                          ? 'PER'
+                                          : slot.customLabel || 'Aktiviti'}
+                                      </span>
+                                    </div>
+
+                                    {isPerhimpunan ? null : isCoTeachCard ? (
+                                      <div
+                                        className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
+                                        title={slotTeachers
+                                          .map((t) => t.name)
+                                          .join(' + ')}
+                                      >
+                                        <svg
+                                          viewBox="0 0 100 100"
+                                          preserveAspectRatio="none"
+                                          className="absolute inset-0 w-full h-full pointer-events-none"
+                                          aria-hidden="true"
+                                        >
+                                          <polygon
+                                            points="0,0 100,0 0,100"
+                                            fill="#E0F2FE"
+                                          />
+                                          <polygon
+                                            points="100,0 100,100 0,100"
+                                            fill="#EDE9FE"
+                                          />
+                                          <line
+                                            x1="0"
+                                            y1="100"
+                                            x2="100"
+                                            y2="0"
+                                            stroke="#6366F1"
+                                            strokeWidth="2"
+                                            vectorEffect="non-scaling-stroke"
+                                          />
+                                        </svg>
+                                        <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
+                                          <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
+                                            <span
+                                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor:
+                                                  slotTeachers[0].avatarColor,
+                                              }}
+                                            />
+                                            <span className="truncate font-mono-tabular">
+                                              {slotTeachers[0].code ||
+                                                slotTeachers[0].name.split(' ')[0]}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
+                                            <span className="truncate font-mono-tabular">
+                                              {slotTeachers
+                                                .slice(1)
+                                                .map(
+                                                  (t) =>
+                                                    t.code ||
+                                                    t.name.split(' ')[0]
+                                                )
+                                                .join('/')}
+                                            </span>
+                                            <span
+                                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor:
+                                                  slotTeachers[1].avatarColor,
+                                              }}
+                                            />
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div
+                                        className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-600 text-center"
+                                        title={slotTeachers
+                                          .map((t) => t.name)
+                                          .join(' + ')}
+                                      >
+                                        {tCodes.length > 0 ? (
+                                          <span className="font-mono-tabular font-semibold truncate">
+                                            {tCodes.join('/')}
+                                          </span>
+                                        ) : (
+                                          <span className="italic text-amber-700 text-[9.5px]">
+                                            Belum tag
+                                          </span>
+                                        )}
+                                        {slot.isCoTeaching && (
+                                          <Users
+                                            className="w-2.5 h-2.5 text-indigo-600 shrink-0"
+                                            aria-label="Co-Teaching"
+                                          />
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="h-9 flex items-center justify-center text-[10px] text-slate-300 hover:text-blue-500">
+                                    {draggedSlot ? (
+                                      'Lepas'
+                                    ) : (
+                                      <Plus className="w-3 h-3 no-print" />
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                          );
+                        })}
+                      </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {selectedClass && editingCell && (
+        <SlotEditorModal
+          cls={selectedClass}
+          dayName={days[editingCell.dayIndex]}
+          dayIndex={editingCell.dayIndex}
+          periodIndex={editingCell.period.periodIndex}
+          periodNumber={editingCell.period.periodNumber}
+          timeLabel={editingCell.period.label}
+          existingSlot={editingCell.existingSlot}
+          subjects={subjects}
+          teachers={teachers}
+          mappings={mappings}
+          onSaveSlot={onSaveManualSlot}
+          onClearSlot={onClearManualSlot}
+          onClose={() => setEditingCell(null)}
+        />
+      )}
+    </div>
+  );
+};

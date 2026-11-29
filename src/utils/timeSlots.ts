@@ -1,0 +1,202 @@
+import {
+  CurriculumType,
+  DailySlotTemplate,
+  DayPattern,
+  ScheduleTrack,
+  SchoolSettings,
+} from '../types/timetable';
+
+export interface PeriodTimeInfo {
+  id: string;
+  periodIndex: number; // 0-based index into slot array
+  periodNumber: number; // 1-based slot number
+  start: string;
+  end: string;
+  startMinutes: number;
+  endMinutes: number;
+  durationMinutes: number;
+  label: string;
+  kind: DailySlotTemplate['kind'];
+  slotLabel: string;
+  defaultTeacherIds?: string[];
+  defaultTeacherMode?: 'agihan' | 'co_teaching';
+  defaultClassIds?: string[];
+  lockedSubjectByDay?: DailySlotTemplate['lockedSubjectByDay'];
+}
+
+export function getMaxSlotsForDay(
+  settings: SchoolSettings,
+  track: ScheduleTrack,
+  dayIndex: number
+): number {
+  const slots = track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
+  const map =
+    track === 'KP27'
+      ? settings.kp27MaxSlotsByDay
+      : settings.kssrKssmMaxSlotsByDay;
+  const configured = map?.[dayIndex];
+  if (typeof configured === 'number' && configured >= 1) {
+    return Math.min(slots.length, configured);
+  }
+  return slots.length;
+}
+
+export function getTrackForCurriculum(
+  curriculum: CurriculumType
+): ScheduleTrack {
+  return curriculum === 'KP27' ? 'KP27' : 'KSSR_KSSM';
+}
+
+export function getDayNames(pattern: DayPattern): string[] {
+  if (pattern === 'ahad-khamis') {
+    return ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis'];
+  }
+  return ['Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat'];
+}
+
+export function getDefaultKokurikulumDayIndex(pattern: DayPattern): number {
+  // Rabu is index 3 in Ahad-Khamis, index 2 in Isnin-Jumaat
+  return pattern === 'ahad-khamis' ? 3 : 2;
+}
+
+export function getDayIndexForDate(
+  dateStr: string,
+  pattern: DayPattern
+): number | null {
+  if (!dateStr) return null;
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return null;
+  const jsDay = d.getDay(); // 0=Sun, 1=Mon..5=Fri, 6=Sat
+  if (pattern === 'ahad-khamis') {
+    // 0..4 => 0..4
+    return jsDay >= 0 && jsDay <= 4 ? jsDay : null;
+  }
+  // isnin-jumaat: 1..5 => 0..4
+  return jsDay >= 1 && jsDay <= 5 ? jsDay - 1 : null;
+}
+
+export function parseTimeToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number.parseInt(hStr || '7', 10);
+  const m = Number.parseInt(mStr || '30', 10);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 7 * 60 + 30;
+  return h * 60 + m;
+}
+
+export function formatMinutesToHHMM(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function buildDefaultKp27Slots(): DailySlotTemplate[] {
+  // Matches image_b07112db.png: 1..4 PdP (30m), 5 Pembentukan Karakter (15m), 6 REHAT (35m), 7..10 PdP (30m)
+  return [
+    { id: 'kp27_1', slotNumber: 1, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_2', slotNumber: 2, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_3', slotNumber: 3, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_4', slotNumber: 4, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    {
+      id: 'kp27_5',
+      slotNumber: 5,
+      durationMinutes: 15,
+      kind: 'pembentukan_karakter',
+      label: 'Pembentukan Karakter',
+    },
+    { id: 'kp27_6', slotNumber: 6, durationMinutes: 35, kind: 'rehat', label: 'REHAT' },
+    { id: 'kp27_7', slotNumber: 7, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_8', slotNumber: 8, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_9', slotNumber: 9, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+    { id: 'kp27_10', slotNumber: 10, durationMinutes: 30, kind: 'pdp', label: 'PdP' },
+  ];
+}
+
+export function buildDefaultKssrKssmSlots(
+  periodDuration = 30,
+  totalPeriods = 10,
+  recessAfter = 5,
+  recessDuration = 20
+): DailySlotTemplate[] {
+  // Matches image_b07112db.png: 1..5 PdP (30m), 6 REHAT (20m), 7..10 PdP (30m)
+  const slots: DailySlotTemplate[] = [];
+  for (let i = 1; i <= totalPeriods; i++) {
+    if (recessAfter > 0 && i === recessAfter + 1) {
+      slots.push({
+        id: `kssr_${i}_rehat`,
+        slotNumber: slots.length + 1,
+        durationMinutes: recessDuration,
+        kind: 'rehat',
+        label: 'REHAT',
+      });
+    }
+    slots.push({
+      id: `kssr_${i}`,
+      slotNumber: slots.length + 1,
+      durationMinutes: periodDuration,
+      kind: 'pdp',
+      label: 'PdP',
+    });
+  }
+  return slots;
+}
+
+export function computeTrackPeriodTimes(
+  settings: SchoolSettings,
+  track: ScheduleTrack
+): PeriodTimeInfo[] {
+  const templates =
+    track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
+  let cursor = parseTimeToMinutes(settings.startTime);
+
+  return templates.map((tpl, idx) => {
+    const dur = Math.max(5, tpl.durationMinutes || 30);
+    const startMin = cursor;
+    cursor += dur;
+    const endMin = cursor;
+    const start = formatMinutesToHHMM(startMin);
+    const end = formatMinutesToHHMM(endMin);
+
+    const defaultLabel =
+      tpl.kind === 'rehat'
+        ? 'REHAT'
+        : tpl.kind === 'perhimpunan'
+        ? 'PER'
+        : tpl.kind === 'pembentukan_karakter'
+        ? 'Pembentukan Karakter'
+        : tpl.kind === 'kokurikulum'
+        ? 'Kokurikulum'
+        : tpl.kind === 'literasi'
+        ? 'Literasi'
+        : tpl.kind === 'numerasi'
+        ? 'Numerasi'
+        : 'PdP';
+
+    return {
+      id: tpl.id,
+      periodIndex: idx,
+      periodNumber: idx + 1,
+      start,
+      end,
+      startMinutes: startMin,
+      endMinutes: endMin,
+      durationMinutes: dur,
+      label: `${start} - ${end}`,
+      kind: tpl.kind,
+      slotLabel: tpl.label || defaultLabel,
+      defaultTeacherIds: tpl.defaultTeacherIds,
+      defaultTeacherMode: tpl.defaultTeacherMode,
+      defaultClassIds: tpl.defaultClassIds,
+      lockedSubjectByDay: tpl.lockedSubjectByDay,
+    };
+  });
+}
+
+export function intervalsOverlap(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number
+): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
