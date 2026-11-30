@@ -53,6 +53,77 @@ interface SlotCellMeta {
   locked?: boolean;
 }
 
+export function getClassTeacherDisplayName(
+  cls: SchoolClass,
+  teachers: Teacher[]
+): string {
+  if (cls.classTeacherName?.trim()) {
+    return cls.classTeacherName.trim();
+  }
+  if (cls.classTeacherId) {
+    const t = teachers.find((x) => x.id === cls.classTeacherId);
+    if (t) return t.name;
+  }
+  return '';
+}
+
+function formatTimeNoLeadingZero(hhmm: string): string {
+  return hhmm.replace(/^0(\d):/, '$1:');
+}
+
+function drawSchoolLogoSafe(
+  doc: jsPDF,
+  dataUrl: string | undefined,
+  x: number,
+  y: number,
+  size: number
+): void {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return;
+  try {
+    const format = dataUrl.includes('image/jpeg') ? 'JPEG' : 'PNG';
+    doc.addImage(dataUrl, format, x, y, size, size);
+  } catch {
+    // Ignore invalid image data gracefully
+  }
+}
+
+function drawVerticalRehat(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  doc.setFillColor(255, 255, 255);
+  doc.rect(x, y, w, h, 'F');
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.25);
+  doc.rect(x, y, w, h, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(0, 0, 0);
+  const textW = doc.getTextWidth('REHAT');
+  const centerX = x + w / 2 + 1.3;
+  const startY = y + h / 2 + textW / 2;
+  doc.text('REHAT', centerX, startY, { angle: 90 });
+}
+
+function drawTemplateFooter(
+  doc: jsPDF,
+  finalY: number,
+  effectiveDate: string
+): void {
+  const y = Math.min(198, finalY + 8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(0, 0, 0);
+  const effText = effectiveDate.trim()
+    ? effectiveDate.trim().toUpperCase()
+    : '-';
+  doc.text(`BERKUATKUASA : ${effText}`, 18, y);
+  doc.text('DISAHKAN OLEH :', 125, y);
+}
+
 interface TeacherCellMeta {
   type: 'empty' | 'rehat' | 'slot';
   classText: string;
@@ -279,7 +350,10 @@ function buildCompactPeriodWidths(
 ): Record<number, { cellWidth: number }> {
   const remaining = totalWidth - firstColWidth;
   const rehatCount = periods.filter((p) => p.kind === 'rehat').length;
-  const rehatW = Math.min(13, Math.max(10, remaining / Math.max(1, periods.length * 1.45)));
+  const rehatW = Math.min(
+    14.5,
+    Math.max(12.5, remaining / Math.max(1, periods.length * 1.3))
+  );
   const regularCount = Math.max(1, periods.length - rehatCount);
   const regularW = (remaining - rehatCount * rehatW) / regularCount;
 
@@ -374,17 +448,23 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
       if (!isFirstPage) doc.addPage();
       isFirstPage = false;
 
+      const hasLogo = Boolean(settings.schoolLogoDataUrl);
+      const textStartX = hasLogo ? 26 : 10;
+      if (hasLogo) {
+        drawSchoolLogoSafe(doc, settings.schoolLogoDataUrl, 10, 7, 13);
+      }
+
       doc.setFontSize(12);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 23, 42);
-      doc.text(`${getSchoolHeaderText(settings)} — ${group.title}`, 10, 12);
+      doc.text(`${getSchoolHeaderText(settings)} — ${group.title}`, textStartX, 12);
 
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(71, 85, 105);
       doc.text(
         `Hari: ${dayName}  |  Jumlah Kelas: ${group.classes.length}`,
-        10,
+        textStartX,
         17.5
       );
 
@@ -446,8 +526,9 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
         return row;
       });
 
+      let finalY = 21;
       autoTable(doc, {
-        startY: 21,
+        startY: 22,
         margin: { left: 10, right: 10 },
         head: [headRow],
         body: bodyRows,
@@ -505,7 +586,14 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
             }
           }
         },
+        didDrawPage: (data) => {
+          finalY = data.cursor?.y ?? finalY;
+        },
       });
+
+      if (settings.effectiveDate?.trim()) {
+        drawTemplateFooter(doc, finalY, settings.effectiveDate);
+      }
     });
   });
 
@@ -527,121 +615,155 @@ export function exportClassTimetablePDF(
   const days = getDayNames(settings.dayPattern);
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+  const schoolYear =
+    settings.schoolYear?.trim() || String(new Date().getFullYear());
+  const schoolNameText = settings.schoolName.trim().toUpperCase();
 
   targetClasses.forEach((cls, idx) => {
     if (idx > 0) doc.addPage();
     const track = getTrackForCurriculum(cls.defaultCurriculum);
     const periods = computeTrackPeriodTimes(settings, track);
-    const defaultHeaderRgb: [number, number, number] =
-      track === 'KP27' ? [67, 56, 202] : [29, 78, 216];
-    const firstColW = 22;
+    const firstColW = 24;
     const periodColStyles = buildCompactPeriodWidths(periods, firstColW, 277);
+    const classTeacher = getClassTeacherDisplayName(cls, teachers);
 
-    doc.setFontSize(12);
+    // Logo + School Name on top-left
+    drawSchoolLogoSafe(doc, settings.schoolLogoDataUrl, 13, 6, 19);
+    if (schoolNameText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(0, 0, 0);
+      doc.text(schoolNameText, 10, 30.5);
+    }
+
+    // Centered Main Title + Class Name (Image 3 template)
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text(getSchoolHeaderText(settings), 10, 12);
+    doc.setFontSize(16);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`JADUAL WAKTU PERSEKOLAHAN ${schoolYear}`, 148.5, 14, {
+      align: 'center',
+    });
+    doc.setFontSize(14.5);
+    doc.text(cls.name.toUpperCase(), 148.5, 22, { align: 'center' });
 
-    doc.setFontSize(9.5);
+    // Right-aligned Guru Kelas above top-right border of grid
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0);
     doc.text(
-      `Jadual Kelas: ${cls.name}  |  Aliran: ${cls.defaultCurriculum}`,
-      10,
-      17.5
+      `GURU KELAS : ${classTeacher ? classTeacher.toUpperCase() : '-'}`,
+      287,
+      30.5,
+      { align: 'right' }
     );
 
-    const headerKinds = periods.map((p) => {
-      const allDayKind = p.lockedSubjectByDay?.[-1]?.kind;
-      const hasSpecificOnly =
-        Boolean(
-          p.lockedSubjectByDay && Object.keys(p.lockedSubjectByDay).length > 0
-        ) && !allDayKind;
-      return p.kind === 'rehat'
-        ? 'rehat'
-        : allDayKind
-        ? allDayKind
-        : hasSpecificOnly
-        ? 'pdp'
-        : p.kind === 'pembentukan_karakter' ||
-          p.kind === 'literasi' ||
-          p.kind === 'numerasi'
-        ? p.kind
-        : 'pdp';
-    });
-
     const headRow = [
-      'Hari / Slot',
-      ...periods.map((p, i) =>
-        headerKinds[i] === 'rehat'
-          ? `REHAT\n${p.start}-${p.end}`
-          : `Slot ${p.periodNumber}\n${p.start}-${p.end}`
-      ),
+      '',
+      ...periods.map((p) => {
+        const startStr = formatTimeNoLeadingZero(p.start);
+        const endStr = formatTimeNoLeadingZero(p.end);
+        if (p.kind === 'rehat') {
+          return `R\n${startStr} -\n${endStr}`;
+        }
+        return `${p.periodNumber}\n${startStr}-${endStr}`;
+      }),
     ];
 
-    const cellMeta: SlotCellMeta[][] = [];
-    const bodyRows = days.map((dayName, dayIndex) => {
-      const dayLimit = getMaxSlotsForDay(settings, track, dayIndex);
-      const rowMeta: SlotCellMeta[] = [];
-      const row: string[] = [dayName];
-      for (const p of periods) {
-        if (p.periodIndex >= dayLimit) {
-          rowMeta.push({ type: 'early', subjectText: '', teacherText: '' });
-          row.push('');
-          continue;
-        }
-        const slot = timetable.find(
-          (s) =>
-            s.classId === cls.id &&
-            s.dayIndex === dayIndex &&
-            s.periodIndex === p.periodIndex
-        );
-        rowMeta.push(buildSlotCellMeta(slot, p.kind, subjectMap, teacherMap));
-        row.push('');
-      }
-      cellMeta.push(rowMeta);
-      return row;
-    });
+    const rehatColIndices = new Set(
+      periods
+        .map((p, i) => (p.kind === 'rehat' ? i : -1))
+        .filter((i) => i >= 0)
+    );
 
+    const cellMeta: SlotCellMeta[][] = [];
+    const bodyRows: (string | { content: string; rowSpan?: number })[][] =
+      days.map((dayName, dayIndex) => {
+        const dayLimit = getMaxSlotsForDay(settings, track, dayIndex);
+        const rowMeta: SlotCellMeta[] = [];
+        const row: (string | { content: string; rowSpan?: number })[] = [
+          dayName.toUpperCase(),
+        ];
+
+        periods.forEach((p, pIdx) => {
+          if (rehatColIndices.has(pIdx)) {
+            rowMeta.push({
+              type: 'rehat',
+              subjectText: 'REHAT',
+              teacherText: '',
+            });
+            if (dayIndex === 0) {
+              row.push({ content: '', rowSpan: days.length });
+            }
+            return;
+          }
+
+          if (p.periodIndex >= dayLimit) {
+            rowMeta.push({ type: 'empty', subjectText: '', teacherText: '' });
+            row.push('');
+            return;
+          }
+
+          const slot = timetable.find(
+            (s) =>
+              s.classId === cls.id &&
+              s.dayIndex === dayIndex &&
+              s.periodIndex === p.periodIndex
+          );
+          rowMeta.push(buildSlotCellMeta(slot, p.kind, subjectMap, teacherMap));
+          row.push('');
+        });
+
+        cellMeta.push(rowMeta);
+        return row;
+      });
+
+    const startY = 32;
+    let finalY = startY;
     autoTable(doc, {
-      startY: 21,
+      startY,
       margin: { left: 10, right: 10 },
       head: [headRow],
       body: bodyRows,
       theme: 'grid',
       styles: {
-        fontSize: 7,
-        cellPadding: 1.2,
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
         halign: 'center',
         valign: 'middle',
-        lineColor: [203, 213, 225],
-        lineWidth: 0.2,
-        minCellHeight: 14,
+        cellPadding: 1,
+        minCellHeight: 24,
       },
       headStyles: {
-        fillColor: defaultHeaderRgb,
-        textColor: 255,
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
         fontStyle: 'bold',
-        fontSize: 6.8,
-        minCellHeight: 10,
+        fontSize: 6.4,
+        cellPadding: { top: 1, bottom: 1, left: 0.4, right: 0.4 },
+        minCellHeight: 11.5,
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
       },
       columnStyles: {
         0: {
-          halign: 'left',
+          halign: 'center',
+          valign: 'middle',
           fontStyle: 'bold',
+          fontSize: 9.5,
           cellWidth: firstColW,
-          fillColor: [248, 250, 252],
-          textColor: [15, 23, 42],
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
         },
         ...periodColStyles,
       },
       didParseCell: (data) => {
-        if (data.section === 'head' && data.column.index >= 1) {
-          const k = headerKinds[data.column.index - 1];
-          data.cell.styles.fillColor = getHeaderFillForKind(
-            k,
-            defaultHeaderRgb
-          );
+        if (
+          data.section === 'head' &&
+          data.column.index >= 1 &&
+          rehatColIndices.has(data.column.index - 1)
+        ) {
+          data.cell.styles.fontSize = 5.8;
         }
         if (data.section === 'body' && data.column.index >= 1) {
           data.cell.text = [''];
@@ -649,20 +771,61 @@ export function exportClassTimetablePDF(
       },
       didDrawCell: (data) => {
         if (data.section === 'body' && data.column.index >= 1) {
-          const meta = cellMeta[data.row.index]?.[data.column.index - 1];
-          if (meta) {
-            drawSlotCellInPDF(
-              doc,
-              data.cell.x,
-              data.cell.y,
-              data.cell.width,
-              data.cell.height,
-              meta
-            );
+          const periodIdx = data.column.index - 1;
+          const { x, y, width: w, height: h } = data.cell;
+
+          if (rehatColIndices.has(periodIdx)) {
+            if (data.row.index === 0) {
+              drawVerticalRehat(doc, x, y, w, h);
+            }
+            return;
+          }
+
+          const meta = cellMeta[data.row.index]?.[periodIdx];
+          if (!meta) return;
+
+          doc.setFillColor(255, 255, 255);
+          doc.rect(x, y, w, h, 'F');
+          doc.setDrawColor(0, 0, 0);
+          doc.setLineWidth(0.25);
+          doc.rect(x, y, w, h, 'S');
+
+          if (meta.type !== 'slot') return;
+
+          // Subject code centered and bold (Image 3 style)
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10.5);
+          doc.setTextColor(0, 0, 0);
+          doc.text(meta.subjectText.toUpperCase(), x + w / 2, y + h / 2 + 0.5, {
+            align: 'center',
+            maxWidth: w - 2,
+          });
+
+          // Teacher abbreviation(s) at bottom-left
+          if (meta.teacherText && meta.slotKind !== 'perhimpunan') {
+            const teacherDisplay = meta.teacherText.replace(/\//g, ' / ').toUpperCase();
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.5);
+            doc.setTextColor(0, 0, 0);
+            doc.text(teacherDisplay, x + 1, y + h - 1.5, {
+              maxWidth: w - 2,
+            });
           }
         }
       },
+      didDrawPage: (data) => {
+        finalY = data.cursor?.y ?? finalY;
+      },
     });
+
+    // Thick black outer frame matching Image 3
+    if (finalY > startY) {
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.65);
+      doc.rect(10, startY, 277, finalY - startY, 'S');
+    }
+
+    drawTemplateFooter(doc, finalY, settings.effectiveDate ?? '');
   });
 
   const filename =
@@ -690,6 +853,9 @@ export function exportTeacherTimetablePDF(
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+  const schoolYear =
+    settings.schoolYear?.trim() || String(new Date().getFullYear());
+  const schoolNameText = settings.schoolName.trim().toUpperCase();
 
   targetTeachers.forEach((teacher, idx) => {
     if (idx > 0) doc.addPage();
@@ -709,148 +875,174 @@ export function exportTeacherTimetablePDF(
         ? kssrPeriods
         : kp27Periods;
     const headerPeriods = Array.from({ length: maxSlots }, (_, i) => {
-      return (
-        primaryPeriods[i] ??
-        kssrPeriods[i] ??
-        kp27Periods[i]
-      );
+      return primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i];
     }).filter((p): p is PeriodTimeInfo => Boolean(p));
 
-    const firstColW = 22;
+    const firstColW = 24;
     const slotColStyles = buildCompactPeriodWidths(headerPeriods, firstColW, 277);
 
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text(getSchoolHeaderText(settings), 10, 12);
+    // Logo + School Name on top-left (Image 2 template)
+    drawSchoolLogoSafe(doc, settings.schoolLogoDataUrl, 13, 6, 19);
+    if (schoolNameText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(0, 0, 0);
+      doc.text(schoolNameText, 10, 30.5);
+    }
 
-    doc.setFontSize(9.5);
+    // Centered Main Title + Teacher Name (Image 2 template)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`JADUAL WAKTU GURU PERSEKOLAHAN ${schoolYear}`, 148.5, 14, {
+      align: 'center',
+    });
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
-    doc.text(
-      `Jadual Individu Guru: ${teacher.name} (${teacher.code})  |  Jumlah Masa: ${teacherSlots.length} / ${teacher.maxPeriodsPerWeek} waktu`,
-      10,
-      17.5
-    );
+    doc.setFontSize(14);
+    doc.text(teacher.name.toUpperCase(), 148.5, 22.5, { align: 'center' });
 
     const headRow = [
-      'Hari / Slot',
-      ...Array.from({ length: maxSlots }, (_, i) => {
-        const pInfo = primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i];
-        const lbl = pInfo?.label ?? '';
-        const title = pInfo?.kind === 'rehat' ? 'REHAT' : `Slot ${i + 1}`;
-        return lbl ? `${title}\n${lbl}` : title;
+      '',
+      ...headerPeriods.map((p, i) => {
+        const startStr = formatTimeNoLeadingZero(p.start);
+        const endStr = formatTimeNoLeadingZero(p.end);
+        if (p.kind === 'rehat') {
+          return `R\n${startStr} -\n${endStr}`;
+        }
+        return `${p.periodNumber || i + 1}\n${startStr}-${endStr}`;
       }),
     ];
 
-    const cellMeta: TeacherCellMeta[][] = [];
-    const bodyRows = days.map((dayName, dayIndex) => {
-      const rowMeta: TeacherCellMeta[] = [];
-      const row: string[] = [dayName];
-      for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
-        const matching = teacherSlots.filter(
-          (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
-        );
-        const isRehatSlot =
-          matching.length === 0 &&
-          (primaryPeriods[pIdx]?.kind === 'rehat' ||
-            kssrPeriods[pIdx]?.kind === 'rehat' ||
-            kp27Periods[pIdx]?.kind === 'rehat');
-
-        if (isRehatSlot) {
-          rowMeta.push({
-            type: 'rehat',
-            classText: '',
-            subjectText: 'REHAT',
-          });
-          row.push('');
-        } else if (matching.length === 0) {
-          rowMeta.push({
-            type: 'empty',
-            classText: '',
-            subjectText: '',
-          });
-          row.push('');
-        } else {
-          const slot = matching[0];
-          const cls = classMap.get(slot.classId);
-          const subj = subjectMap.get(slot.subjectId);
-          const partners = slot.teacherIds
-            .filter((id) => id !== teacher.id)
-            .map(
-              (id) =>
-                teacherMap.get(id)?.code ||
-                teacherMap.get(id)?.name.split(' ')[0] ||
-                ''
-            )
-            .filter(Boolean);
-          rowMeta.push({
-            type: 'slot',
-            classText:
-              matching.length > 1
-                ? matching
-                    .map((m) => classMap.get(m.classId)?.name ?? 'Kelas')
-                    .join(' / ')
-                : cls?.name ?? 'Kelas',
-            subjectText:
-              subj?.code ||
-              subj?.name ||
-              (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || ''),
-            partnerText: partners.length > 0 ? `+${partners.join('/')}` : undefined,
-            slotKind: slot.slotKind,
-            isCoTeach: Boolean(slot.isCoTeaching),
-          });
-          row.push('');
-        }
+    // Check which columns are uniformly REHAT across all days (for merged vertical REHAT)
+    const fullRehatCols = new Set<number>();
+    for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
+      const pInfo = primaryPeriods[pIdx] ?? kssrPeriods[pIdx] ?? kp27Periods[pIdx];
+      const isRehatDef =
+        pInfo?.kind === 'rehat' ||
+        kssrPeriods[pIdx]?.kind === 'rehat' ||
+        kp27Periods[pIdx]?.kind === 'rehat';
+      if (!isRehatDef) continue;
+      const hasAnyClassInCol = days.some((_, dIdx) =>
+        teacherSlots.some((s) => s.dayIndex === dIdx && s.periodIndex === pIdx)
+      );
+      if (!hasAnyClassInCol) {
+        fullRehatCols.add(pIdx);
       }
-      cellMeta.push(rowMeta);
-      return row;
-    });
+    }
 
+    const cellMeta: TeacherCellMeta[][] = [];
+    const bodyRows: (string | { content: string; rowSpan?: number })[][] =
+      days.map((dayName, dayIndex) => {
+        const rowMeta: TeacherCellMeta[] = [];
+        const row: (string | { content: string; rowSpan?: number })[] = [
+          dayName.toUpperCase(),
+        ];
+        for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
+          if (fullRehatCols.has(pIdx)) {
+            rowMeta.push({
+              type: 'rehat',
+              classText: '',
+              subjectText: 'REHAT',
+            });
+            if (dayIndex === 0) {
+              row.push({ content: '', rowSpan: days.length });
+            }
+            continue;
+          }
+
+          const matching = teacherSlots.filter(
+            (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
+          );
+          if (matching.length === 0) {
+            rowMeta.push({
+              type: 'empty',
+              classText: '',
+              subjectText: '',
+            });
+            row.push('');
+          } else {
+            const slot = matching[0];
+            const cls = classMap.get(slot.classId);
+            const subj = subjectMap.get(slot.subjectId);
+            const partners = slot.teacherIds
+              .filter((id) => id !== teacher.id)
+              .map(
+                (id) =>
+                  teacherMap.get(id)?.code ||
+                  teacherMap.get(id)?.name.split(' ')[0] ||
+                  ''
+              )
+              .filter(Boolean);
+            rowMeta.push({
+              type: 'slot',
+              classText:
+                matching.length > 1
+                  ? matching
+                      .map((m) => classMap.get(m.classId)?.name ?? 'Kelas')
+                      .join(' / ')
+                  : cls?.name ?? 'Kelas',
+              subjectText:
+                subj?.code ||
+                subj?.name ||
+                (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || ''),
+              partnerText: partners.length > 0 ? `+${partners.join('/')}` : undefined,
+              slotKind: slot.slotKind,
+              isCoTeach: Boolean(slot.isCoTeaching),
+            });
+            row.push('');
+          }
+        }
+        cellMeta.push(rowMeta);
+        return row;
+      });
+
+    const startY = 32;
+    let finalY = startY;
     autoTable(doc, {
-      startY: 21,
+      startY,
       margin: { left: 10, right: 10 },
       head: [headRow],
       body: bodyRows,
       theme: 'grid',
       styles: {
-        fontSize: 7,
-        cellPadding: 1.2,
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
         halign: 'center',
         valign: 'middle',
-        lineColor: [203, 213, 225],
-        lineWidth: 0.2,
-        minCellHeight: 14,
+        cellPadding: 1,
+        minCellHeight: 24,
       },
       headStyles: {
-        fillColor: [15, 118, 110],
-        textColor: 255,
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
         fontStyle: 'bold',
-        fontSize: 6.8,
-        minCellHeight: 10,
+        fontSize: 6.4,
+        cellPadding: { top: 1, bottom: 1, left: 0.4, right: 0.4 },
+        minCellHeight: 11.5,
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
       },
       columnStyles: {
         0: {
-          halign: 'left',
+          halign: 'center',
+          valign: 'middle',
           fontStyle: 'bold',
+          fontSize: 9.5,
           cellWidth: firstColW,
-          fillColor: [248, 250, 252],
-          textColor: [15, 23, 42],
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
         },
         ...slotColStyles,
       },
       didParseCell: (data) => {
-        if (data.section === 'head' && data.column.index >= 1) {
-          const pInfo =
-            primaryPeriods[data.column.index - 1] ??
-            kssrPeriods[data.column.index - 1] ??
-            kp27Periods[data.column.index - 1];
-          if (pInfo?.kind === 'rehat') {
-            data.cell.styles.fillColor = getHeaderFillForKind(
-              'rehat',
-              [15, 118, 110]
-            );
-          }
+        if (
+          data.section === 'head' &&
+          data.column.index >= 1 &&
+          headerPeriods[data.column.index - 1]?.kind === 'rehat'
+        ) {
+          data.cell.styles.fontSize = 5.8;
         }
         if (data.section === 'body' && data.column.index >= 1) {
           data.cell.text = [''];
@@ -858,79 +1050,71 @@ export function exportTeacherTimetablePDF(
       },
       didDrawCell: (data) => {
         if (data.section === 'body' && data.column.index >= 1) {
-          const meta = cellMeta[data.row.index]?.[data.column.index - 1];
-          if (!meta) return;
+          const pIdx = data.column.index - 1;
           const { x, y, width: w, height: h } = data.cell;
-          const centerX = x + w / 2;
 
-          if (meta.type === 'rehat') {
-            doc.setFillColor(254, 243, 199);
-            doc.rect(x, y, w, h, 'F');
-            doc.setDrawColor(203, 213, 225);
-            doc.rect(x, y, w, h, 'S');
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(6.5);
-            doc.setTextColor(146, 64, 14);
-            doc.text('REHAT', centerX, y + h / 2 + 1, { align: 'center' });
+          if (fullRehatCols.has(pIdx)) {
+            if (data.row.index === 0) {
+              drawVerticalRehat(doc, x, y, w, h);
+            }
             return;
           }
 
-          if (meta.type === 'empty') {
-            doc.setFillColor(255, 255, 255);
-            doc.rect(x, y, w, h, 'F');
-            doc.setDrawColor(203, 213, 225);
-            doc.rect(x, y, w, h, 'S');
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(7);
-            doc.setTextColor(203, 213, 225);
-            doc.text('-', centerX, y + h / 2 + 1, { align: 'center' });
-            return;
-          }
+          const meta = cellMeta[data.row.index]?.[pIdx];
+          if (!meta) return;
 
-          const tint = getCellTintForKind(meta.slotKind);
-          if (tint) {
-            doc.setFillColor(tint[0], tint[1], tint[2]);
-          } else {
-            doc.setFillColor(255, 255, 255);
-          }
+          doc.setFillColor(255, 255, 255);
           doc.rect(x, y, w, h, 'F');
-          doc.setDrawColor(203, 213, 225);
+          doc.setDrawColor(0, 0, 0);
+          doc.setLineWidth(0.25);
           doc.rect(x, y, w, h, 'S');
 
-          // Class name above, larger centered subject below (no time)
+          if (meta.type !== 'slot') return;
+
+          // Subject code centered (Image 2 template)
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.5);
-          doc.setTextColor(71, 85, 105);
-          doc.text(meta.classText, centerX, y + h / 2 - 1.8, {
+          doc.setFontSize(8.5);
+          doc.setTextColor(0, 0, 0);
+          doc.text(meta.subjectText.toUpperCase(), x + w / 2, y + h / 2 - 1, {
             align: 'center',
             maxWidth: w - 2,
           });
 
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(9.5);
-          doc.setTextColor(15, 23, 42);
-          doc.text(
-            meta.subjectText,
-            centerX,
-            meta.partnerText ? y + h / 2 + 1.8 : y + h / 2 + 2.8,
-            {
-              align: 'center',
-              maxWidth: w - 2,
-            }
-          );
-
-          if (meta.partnerText) {
+          // Class name bottom-right bold (Image 2 template)
+          if (meta.classText && meta.slotKind !== 'perhimpunan') {
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(5.8);
-            doc.setTextColor(67, 56, 202);
-            doc.text(meta.partnerText, centerX, y + h - 1.5, {
-              align: 'center',
-              maxWidth: w - 2,
+            doc.setFontSize(7.5);
+            doc.setTextColor(0, 0, 0);
+            doc.text(meta.classText.toUpperCase(), x + w - 1.2, y + h - 1.8, {
+              align: 'right',
+              maxWidth: w - 2.4,
+            });
+          }
+
+          // Co-teaching partner bottom-left if any
+          if (meta.partnerText) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.5);
+            doc.setTextColor(60, 60, 60);
+            doc.text(meta.partnerText, x + 1, y + h - 1.8, {
+              maxWidth: w / 2,
             });
           }
         }
       },
+      didDrawPage: (data) => {
+        finalY = data.cursor?.y ?? finalY;
+      },
     });
+
+    // Thick black outer frame matching Image 2
+    if (finalY > startY) {
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.65);
+      doc.rect(10, startY, 277, finalY - startY, 'S');
+    }
+
+    drawTemplateFooter(doc, finalY, settings.effectiveDate ?? '');
   });
 
   const filename =

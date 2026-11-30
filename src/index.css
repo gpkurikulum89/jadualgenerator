@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -13,6 +14,28 @@
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  html.dark body {
+    background-color: #0b1120;
+    color: #f1f5f9;
+    color-scheme: dark;
+  }
+
+  html.theme-glass body {
+    color: #0f172a;
+    background-color: #e0f2fe;
+    background-image:
+      radial-gradient(at 8% 12%, rgba(56, 189, 248, 0.55) 0px, transparent 48%),
+      radial-gradient(at 88% 10%, rgba(192, 132, 252, 0.52) 0px, transparent 46%),
+      radial-gradient(at 78% 82%, rgba(244, 114, 182, 0.45) 0px, transparent 48%),
+      radial-gradient(at 18% 85%, rgba(52, 211, 153, 0.45) 0px, transparent 48%),
+      radial-gradient(at 52% 48%, rgba(251, 191, 36, 0.34) 0px, transparent 52%),
+      linear-gradient(125deg, #e0f2fe 0%, #f3e8ff 32%, #fce7f3 64%, #dcfce7 100%);
+    background-attachment: fixed;
+    background-size: 135% 135%;
+    animation: glassAuroraShimmer 16s ease-in-out infinite alternate;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -23,6 +46,70 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+@keyframes glassAuroraShimmer {
+  0% {
+    background-position: 0% 25%;
+  }
+  50% {
+    background-position: 85% 60%;
+  }
+  100% {
+    background-position: 25% 95%;
+  }
+}
+
+/* Dark mode clean form control & surface defaults (without inverting colored buttons) */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not(.print-paper *),
+html.dark select:not(.print-paper *),
+html.dark textarea:not(.print-paper *) {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Colorful shimmering Glassmorphism surfaces */
+html.theme-glass .glass-shell-header {
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.72), rgba(240, 249, 255, 0.68), rgba(250, 245, 255, 0.72));
+  backdrop-filter: blur(20px) saturate(1.6);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 4px 24px rgba(99, 102, 241, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html.theme-glass .glass-shell-sidebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(248, 250, 252, 0.56));
+  backdrop-filter: blur(20px) saturate(1.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.55);
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+html.theme-glass .glass-card,
+html.theme-glass main .bg-white:not(.print-paper):not(.no-glass) {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.58));
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 8px 30px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html.theme-glass main .bg-slate-50:not(.print-paper),
+html.theme-glass main .bg-slate-100:not(.print-paper) {
+  background-color: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(12px);
+}
+
+html.theme-glass input:not([type="checkbox"]):not([type="radio"]):not(.print-paper *),
+html.theme-glass select:not(.print-paper *),
+html.theme-glass textarea:not(.print-paper *) {
+  background-color: rgba(255, 255, 255, 0.78);
+  border-color: rgba(255, 255, 255, 0.85);
 }
 
 .tabular-nums {
@@ -45,6 +132,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html.theme-glass body {
+    animation: none;
+  }
   .cute-icon-btn {
     transition: none;
   }
@@ -67,6 +157,18 @@
   );
 }
 
+html.dark .co-teaching-slash-row {
+  background: linear-gradient(
+    to bottom right,
+    rgba(30, 58, 138, 0.35) 0%,
+    rgba(30, 64, 175, 0.28) 49%,
+    #6366f1 49.6%,
+    #6366f1 50.4%,
+    rgba(76, 29, 149, 0.32) 51%,
+    rgba(59, 7, 100, 0.36) 100%
+  );
+}
+
 .co-teaching-slash-cell {
   background: linear-gradient(
     to bottom right,
@@ -79,10 +181,23 @@
   );
 }
 
+html.dark .co-teaching-slash-cell {
+  background: linear-gradient(
+    to bottom right,
+    rgba(30, 58, 138, 0.45) 0%,
+    rgba(30, 64, 175, 0.38) 49.1%,
+    rgba(129, 140, 248, 0.6) 49.8%,
+    rgba(129, 140, 248, 0.6) 50.2%,
+    rgba(76, 29, 149, 0.42) 50.9%,
+    rgba(88, 28, 135, 0.48) 100%
+  );
+}
+
 /* Print optimization */
 @media print {
   body {
     background: #ffffff !important;
+    animation: none !important;
   }
   .no-print {
     display: none !important;

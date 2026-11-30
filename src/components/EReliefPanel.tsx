@@ -244,14 +244,14 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="no-print flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="no-print flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <CutePanelIcon kind="e-relief" active />
           <div>
-            <h2 className="text-xl font-bold text-slate-900">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
               e-Relief & Kehadiran Harian Guru
             </h2>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
               Rekod kehadiran guru harian atau untuk hari-hari berikutnya, dan jana guru ganti (relief) secara automatik tanpa pertembungan masa.
             </p>
           </div>
@@ -269,9 +269,9 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 currentReliefs
               )
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
-            <FileText className="w-3.5 h-3.5 text-red-600" />
+            <FileText className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
             Eksport PDF
           </button>
           <button
@@ -285,16 +285,16 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 currentReliefs
               )
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             Eksport Excel
           </button>
           <button
             type="button"
             disabled={currentReliefs.length === 0}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5" />
             Cetak
@@ -303,24 +303,24 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
       </div>
 
       {/* Date Selection & Advance Planning Bar */}
-      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-blue-600" />
-              <label className="text-xs font-semibold text-slate-700">
+              <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Tarikh Relief:
               </label>
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="px-3 py-1.5 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="px-3 py-1.5 text-sm font-mono-tabular border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Hari Jadual:
               </label>
               <select
@@ -332,7 +332,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                     dayIndexOverride: Number(e.target.value),
                   })
                 }
-                className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg"
+                className="px-3 py-1.5 text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
               >
                 {days.map((d, idx) => (
                   <option key={d} value={idx}>
@@ -344,7 +344,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-slate-500 mr-1">Janaan Awal:</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">Janaan Awal:</span>
             {upcomingSchoolDates.map((item) => (
               <button
                 key={item.dateStr}
@@ -353,7 +353,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                   selectedDate === item.dateStr
                     ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                 }`}
               >
                 {item.label} ({item.dayName.slice(0, 3)})
@@ -363,14 +363,14 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
         </div>
 
         {isWeekendAuto && (
-          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
             Tarikh dipilih jatuh pada hujung minggu. Anda masih boleh memilih hari jadual di atas untuk menyediakan pelan e-Relief lebih awal.
           </p>
         )}
 
         {savedDatesList.length > 0 && (
-          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-600">
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
               Tarikh Relief Tersimpan:
             </span>
             {savedDatesList.map((dStr) => (
@@ -380,8 +380,8 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 onClick={() => setSelectedDate(dStr)}
                 className={`px-2 py-0.5 rounded font-mono-tabular border ${
                   selectedDate === dStr
-                    ? 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50'
                 }`}
               >
                 {dStr} ({reliefByDate[dStr].length})
@@ -392,14 +392,14 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
       </div>
 
       {teachers.length === 0 || timetable.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
+          <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-3">
             <CutePanelIcon kind="e-relief" />
           </div>
-          <h3 className="text-sm font-bold text-slate-900">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
             Jadual waktu belum dijana lagi
           </h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
             Sila daftar guru, kelas, subjek, lengkapkan pemetaan dan klik{' '}
             <strong>Jana Jadual Automatik</strong> sebelum menguruskan e-Relief harian.
           </p>
@@ -407,13 +407,13 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Left Column: Daily Teacher Attendance */}
-          <div className="no-print xl:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div className="no-print xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Kehadiran Guru ({selectedDate})
                 </h3>
-                <p className="text-xs text-slate-500 font-mono-tabular">
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
                   Hadir: {presentCount} · Tidak Hadir: {absentTeacherIds.length} · Slot Terjejas: {affectedSlotsEstimate}
                 </p>
               </div>
@@ -421,14 +421,14 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 type="button"
                 disabled={absentTeacherIds.length === 0}
                 onClick={handleGenerateRelief}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Jana Relief Auto
               </button>
             </div>
 
-            <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
               {teachers.map((t) => {
                 const absentEntry = currentAttendance.absentTeachers[t.id];
                 const isAbsent = Boolean(absentEntry);
@@ -438,7 +438,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                   <div
                     key={t.id}
                     className={`p-3 transition-colors ${
-                      isAbsent ? 'bg-red-50/50' : 'hover:bg-slate-50/60'
+                      isAbsent ? 'bg-red-50/50 dark:bg-red-950/30' : 'hover:bg-slate-50/60 dark:hover:bg-slate-800/40'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -450,10 +450,10 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                           {t.code.slice(0, 2)}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">
+                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {t.name}
                           </div>
-                          <div className="text-[11px] text-slate-500 font-mono-tabular">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                             {t.code} · {dayLoad} waktu pada {days[effectiveDayIndex]}
                           </div>
                         </div>
@@ -465,7 +465,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                           isAbsent
                             ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
                         }`}
                       >
                         {isAbsent ? (
@@ -484,7 +484,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
 
                     {isAbsent && (
                       <div className="mt-2 pl-9 flex items-center gap-2">
-                        <label className="text-[11px] font-semibold text-red-800 shrink-0">
+                        <label className="text-[11px] font-semibold text-red-800 dark:text-red-300 shrink-0">
                           Sebab:
                         </label>
                         <select
@@ -492,7 +492,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                           onChange={(e) =>
                             updateAbsenceReason(t.id, e.target.value)
                           }
-                          className="flex-1 px-2.5 py-1 text-xs bg-white border border-red-200 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500"
+                          className="flex-1 px-2.5 py-1 text-xs bg-white border border-red-200 dark:border-red-800 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500"
                         >
                           {ABSENCE_REASONS.map((r) => (
                             <option key={r} value={r}>
@@ -509,19 +509,19 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
           </div>
 
           {/* Right Column: Generated Relief Schedule (Printable) */}
-          <div className="print-area xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="print-area xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-bold text-slate-900">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Jadual e-Relief: {selectedDate} ({days[effectiveDayIndex]})
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {settings.schoolName ? `${settings.schoolName} · ` : ''}
-                  Disusun mengikut kekosongan masa sebenar (KP27 & KSSR/KSSM) serta keadilan beban guru.
+                  Disusun mengikut kekosongan masa sebenar serta keadilan beban guru.
                 </p>
               </div>
               {currentReliefs.length > 0 && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="w-4 h-4" />
                   {currentReliefs.filter((r) => r.reliefTeacherId).length} /{' '}
                   {currentReliefs.length} slot diisi
@@ -531,10 +531,10 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
 
             {currentReliefs.length === 0 ? (
               <div className="p-10 text-center">
-                <p className="text-sm font-semibold text-slate-900">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Tiada jadual relief dijana untuk tarikh {selectedDate}
                 </p>
-                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
                   Tandakan guru yang <strong>Tidak Hadir</strong> di sebelah kiri, kemudian klik <strong>Jana Relief Auto</strong> untuk menyusun guru ganti secara automatik.
                 </p>
               </div>
@@ -550,7 +550,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                       <th className="px-3 py-3 min-w-[200px]">Guru Relief</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {currentReliefs.map((rel) => {
                       const cls = classMap.get(rel.classId);
                       const subj = subjectMap.get(rel.subjectId);
@@ -567,26 +567,28 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                         <tr
                           key={rel.id}
                           className={
-                            noRelief ? 'bg-red-50/50' : 'hover:bg-slate-50/70'
+                            noRelief
+                              ? 'bg-red-50/50 dark:bg-red-950/30'
+                              : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                           }
                         >
                           <td className="px-3 py-3 font-mono-tabular whitespace-nowrap">
-                            <div className="font-bold text-slate-900">
+                            <div className="font-bold text-slate-900 dark:text-slate-100">
                               Slot {rel.periodIndex + 1}
                             </div>
-                            <div className="text-[11px] text-slate-500">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
                               {rel.timeLabel}
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            <div className="font-bold text-slate-900">
+                            <div className="font-bold text-slate-900 dark:text-slate-100">
                               {cls?.name ?? 'Kelas'}
                             </div>
                             <div
                               className={`text-[10px] font-semibold ${
                                 track === 'KP27'
-                                  ? 'text-indigo-700'
-                                  : 'text-blue-700'
+                                  ? 'text-indigo-700 dark:text-indigo-400'
+                                  : 'text-blue-700 dark:text-blue-400'
                               }`}
                             >
                               {rel.curriculum}
@@ -600,25 +602,25 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                                   color={subj.color}
                                   size={16}
                                 />
-                                <span className="font-semibold text-slate-800">
+                                <span className="font-semibold text-slate-800 dark:text-slate-200">
                                   {subj.name}
                                 </span>
                               </div>
                             ) : (
-                              <span className="text-slate-500">Aktiviti</span>
+                              <span className="text-slate-500 dark:text-slate-400">Aktiviti</span>
                             )}
                             {rel.note && (
-                              <div className="text-[10px] text-indigo-700 font-medium mt-0.5">
+                              <div className="text-[10px] text-indigo-700 dark:text-indigo-400 font-medium mt-0.5">
                                 {rel.note}
                               </div>
                             )}
                           </td>
                           <td className="px-3 py-3">
-                            <div className="font-semibold text-red-800">
+                            <div className="font-semibold text-red-800 dark:text-red-300">
                               {absT?.name ?? 'Guru'}
                             </div>
                             {reason && (
-                              <div className="text-[11px] text-red-600">
+                              <div className="text-[11px] text-red-600 dark:text-red-400">
                                 {reason}
                               </div>
                             )}

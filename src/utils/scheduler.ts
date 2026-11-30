@@ -240,9 +240,37 @@ export function generateSmartTimetable(params: {
     if (idx !== -1) slots.splice(idx, 1);
   };
 
-  // 1. Preserve truly manual user-locked slots (template/rule locks tpl_* & lock_* are rebuilt fresh from latest settings/mappings)
+  // 1. Preserve ALL slots of classes whose entire schedule is locked (isScheduleLocked = true),
+  //    plus truly manual user-locked slots on unlocked classes.
+  const lockedClassIds = new Set(
+    classes.filter((c) => c.isScheduleLocked).map((c) => c.id)
+  );
   let lockedPreservedCount = 0;
+
   for (const existing of existingTimetable) {
+    if (!lockedClassIds.has(existing.classId)) continue;
+    const cls = classMap.get(existing.classId);
+    if (!cls) continue;
+    const track = getTrackForClass(cls.id);
+    const dayLimit = getMaxSlotsForDay(settings, track, existing.dayIndex);
+    if (existing.periodIndex >= dayLimit) continue;
+    const pInfo = trackPeriods[track][existing.periodIndex];
+    if (!pInfo || pInfo.kind === 'rehat') continue;
+
+    if (
+      classOccupied
+        .get(existing.classId)
+        ?.has(`${existing.dayIndex}_${existing.periodIndex}`)
+    ) {
+      continue;
+    }
+
+    markSlotOccupied({ ...existing });
+    lockedPreservedCount++;
+  }
+
+  for (const existing of existingTimetable) {
+    if (lockedClassIds.has(existing.classId)) continue;
     if (!existing.locked) continue;
     if (
       existing.id.startsWith('tpl_') ||
@@ -343,6 +371,7 @@ export function generateSmartTimetable(params: {
   // 2. Apply pre-locked template slots configured in "Pratonton Susunan Waktu Harian"
   //    Collect multi-teacher Agihan tasks for Pembentukan Karakter / Kokurikulum to distribute smartly across days
   for (const cls of classes) {
+    if (lockedClassIds.has(cls.id)) continue;
     const track = getTrackForClass(cls.id);
     const pList = trackPeriods[track];
 
@@ -812,6 +841,7 @@ export function generateSmartTimetable(params: {
   let requestedPeriods = 0;
 
   for (const m of mappings) {
+    if (lockedClassIds.has(m.classId)) continue;
     const subj = subjectMap.get(m.subjectId);
     if (!classMap.has(m.classId) || !subj) continue;
     const expanded = expandMappingToPeriods(m, subj);
@@ -1082,7 +1112,7 @@ export function generateSmartTimetable(params: {
         if (blockerIds.size === 1) {
           const [blockerSlotId] = Array.from(blockerIds);
           const blockerSlot = slotById.get(blockerSlotId);
-          if (!blockerSlot) continue;
+          if (!blockerSlot || lockedClassIds.has(blockerSlot.classId)) continue;
 
           // Case A: blocker is a rotating PK/Kokurikulum slot -> try swapping teachers with another day in same rotating group!
           const rotGroup = rotatingGroupBySlotId.get(blockerSlot.id);

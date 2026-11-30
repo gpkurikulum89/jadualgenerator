@@ -8,12 +8,15 @@ import {
   AppState,
   DailyAttendanceRecord,
   ReliefAssignment,
+  ScheduleTrack,
   SchoolClass,
   SchoolSettings,
   SidebarTabId,
+  SlotKind,
   Subject,
   SubjectMapping,
   Teacher,
+  ThemeMode,
   TimetableSlot,
 } from './types/timetable';
 import {
@@ -21,6 +24,7 @@ import {
   loadStateFromStorage,
   saveStateToStorage,
 } from './utils/storage';
+import { getTrackForCurriculum } from './utils/timeSlots';
 import { detectAllClashes, generateSmartTimetable } from './utils/scheduler';
 import {
   exportClassTimetablePDF,
@@ -41,12 +45,101 @@ import { MasterTimetableView } from './components/MasterTimetableView';
 import { ClassTimetableView } from './components/ClassTimetableView';
 import { TeacherTimetableView } from './components/TeacherTimetableView';
 import { EReliefPanel } from './components/EReliefPanel';
-import { Sparkles, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import {
+  PdfPreviewModal,
+  PdfPreviewRequest,
+} from './components/PdfPreviewModal';
+import { Sparkles, CheckCircle2, AlertCircle, Lock, X } from 'lucide-react';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 7)}`;
+}
+
+const SYNC_TEACHER_SLOT_KINDS = new Set<SlotKind>([
+  'pembentukan_karakter',
+  'literasi',
+  'numerasi',
+]);
+
+function arraysEqual(a?: string[], b?: string[]): boolean {
+  const arrA = a ?? [];
+  const arrB = b ?? [];
+  if (arrA.length !== arrB.length) return false;
+  return arrA.every((val, idx) => val === arrB[idx]);
+}
+
+function resolveSyncedSlotTeachers(
+  currentTeacherIds: string[],
+  prevIds: string[],
+  nextIds: string[],
+  prevMode: 'agihan' | 'co_teaching',
+  nextMode: 'agihan' | 'co_teaching',
+  dayIndex: number,
+  classOrderIndex: number
+): { teacherIds: string[]; isCoTeaching: boolean } {
+  if (nextIds.length === 0) {
+    return { teacherIds: [], isCoTeaching: false };
+  }
+  if (nextIds.length === 1) {
+    return { teacherIds: [nextIds[0]], isCoTeaching: false };
+  }
+  if (nextMode === 'co_teaching') {
+    return { teacherIds: [...nextIds], isCoTeaching: true };
+  }
+  // Agihan mode with 2+ teachers: keep valid single teacher if unchanged, else map cleanly
+  if (
+    prevMode === 'agihan' &&
+    currentTeacherIds.length === 1 &&
+    nextIds.includes(currentTeacherIds[0])
+  ) {
+    return { teacherIds: [currentTeacherIds[0]], isCoTeaching: false };
+  }
+  if (
+    prevMode === 'agihan' &&
+    currentTeacherIds.length === 1 &&
+    !nextIds.includes(currentTeacherIds[0])
+  ) {
+    const added = nextIds.filter((id) => !prevIds.includes(id));
+    if (added.length === 1) {
+      return { teacherIds: [added[0]], isCoTeaching: false };
+    }
+  }
+  const idx = (dayIndex + Math.max(0, classOrderIndex)) % nextIds.length;
+  return { teacherIds: [nextIds[idx]], isCoTeaching: false };
+}
+
+function mergeSlotTeachersIntoSettingList(
+  currentList: string[] | undefined,
+  oldSlotTeachers: string[],
+  newSlotTeachers: string[],
+  isCoTeaching: boolean
+): string[] {
+  if (isCoTeaching || newSlotTeachers.length >= 2) {
+    return Array.from(new Set(newSlotTeachers));
+  }
+  const existing = currentList ?? [];
+  if (newSlotTeachers.length === 0) {
+    if (existing.length <= 1) return [];
+    if (oldSlotTeachers.length === 1) {
+      return existing.filter((id) => id !== oldSlotTeachers[0]);
+    }
+    return existing;
+  }
+  const newTid = newSlotTeachers[0];
+  if (existing.length <= 1) {
+    return [newTid];
+  }
+  if (oldSlotTeachers.length === 1 && existing.includes(oldSlotTeachers[0])) {
+    return Array.from(
+      new Set(existing.map((id) => (id === oldSlotTeachers[0] ? newTid : id)))
+    );
+  }
+  if (!existing.includes(newTid)) {
+    return [...existing, newTid];
+  }
+  return existing;
 }
 
 export default function App() {
@@ -60,10 +153,21 @@ export default function App() {
     text: string;
   } | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [pdfPreviewRequest, setPdfPreviewRequest] =
+    useState<PdfPreviewRequest | null>(null);
+  const [confirmGenerateOpen, setConfirmGenerateOpen] = useState(false);
+
+  const themeMode: ThemeMode = state.settings.themeMode ?? 'light';
 
   useEffect(() => {
     saveStateToStorage(state);
   }, [state]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', themeMode === 'dark');
+    root.classList.toggle('theme-glass', themeMode === 'glass');
+  }, [themeMode]);
 
   const clashes = useMemo(
     () =>
@@ -76,9 +180,137 @@ export default function App() {
     [state.timetable, state.teachers, state.classes, state.settings]
   );
 
-  // Settings handlers
+  // Settings handlers (with bidirectional teacher sync for PK / Literasi / Numerasi)
   const handleUpdateSettings = (next: SchoolSettings) => {
-    setState((prev) => ({ ...prev, settings: next }));
+    setState((prev) => {
+      if (prev.timetable.length === 0) {
+        return { ...prev, settings: next };
+      }
+
+      const classMap = new Map(prev.classes.map((c) => [c.id, c]));
+      const classIndexMap = new Map(prev.classes.map((c, idx) => [c.id, idx]));
+      let nextTimetable = prev.timetable;
+      let changed = false;
+
+      const applySyncUpdate = (
+        track: ScheduleTrack,
+        periodIndex: number,
+        kind: SlotKind,
+        dayFilter: number | null,
+        prevIds: string[],
+        nextIds: string[],
+        prevMode: 'agihan' | 'co_teaching',
+        nextMode: 'agihan' | 'co_teaching',
+        skipDayOverrides?: Record<number, { teacherIds?: string[] }>
+      ) => {
+        nextTimetable = nextTimetable.map((slot) => {
+          const cls = classMap.get(slot.classId);
+          const slotTrack = getTrackForCurriculum(
+            cls?.defaultCurriculum ?? slot.curriculum
+          );
+          if (slotTrack !== track) return slot;
+          if (slot.periodIndex !== periodIndex) return slot;
+          if (slot.slotKind !== kind) return slot;
+          if (dayFilter !== null && slot.dayIndex !== dayFilter) return slot;
+          if (
+            dayFilter === null &&
+            skipDayOverrides?.[slot.dayIndex]?.teacherIds &&
+            skipDayOverrides[slot.dayIndex].teacherIds!.length > 0
+          ) {
+            return slot;
+          }
+
+          const resolved = resolveSyncedSlotTeachers(
+            slot.teacherIds,
+            prevIds,
+            nextIds,
+            prevMode,
+            nextMode,
+            slot.dayIndex,
+            classIndexMap.get(slot.classId) ?? 0
+          );
+          if (
+            arraysEqual(slot.teacherIds, resolved.teacherIds) &&
+            slot.isCoTeaching === resolved.isCoTeaching
+          ) {
+            return slot;
+          }
+          changed = true;
+          return {
+            ...slot,
+            teacherIds: resolved.teacherIds,
+            isCoTeaching: resolved.isCoTeaching,
+          };
+        });
+      };
+
+      (['KP27', 'KSSR_KSSM'] as ScheduleTrack[]).forEach((track) => {
+        const prevSlots =
+          track === 'KP27'
+            ? prev.settings.kp27Slots
+            : prev.settings.kssrKssmSlots;
+        const nextSlots =
+          track === 'KP27' ? next.kp27Slots : next.kssrKssmSlots;
+
+        nextSlots.forEach((nextSlot, pIdx) => {
+          const prevSlot =
+            prevSlots.find((s) => s.id === nextSlot.id) ?? prevSlots[pIdx];
+
+          if (SYNC_TEACHER_SLOT_KINDS.has(nextSlot.kind)) {
+            const prevIds = prevSlot?.defaultTeacherIds ?? [];
+            const nextIds = nextSlot.defaultTeacherIds ?? [];
+            const prevMode = prevSlot?.defaultTeacherMode ?? 'agihan';
+            const nextMode = nextSlot.defaultTeacherMode ?? 'agihan';
+            if (!arraysEqual(prevIds, nextIds) || prevMode !== nextMode) {
+              applySyncUpdate(
+                track,
+                pIdx,
+                nextSlot.kind,
+                null,
+                prevIds,
+                nextIds,
+                prevMode,
+                nextMode,
+                nextSlot.lockedSubjectByDay
+              );
+            }
+          }
+
+          const nextRules = nextSlot.lockedSubjectByDay ?? {};
+          const prevRules = prevSlot?.lockedSubjectByDay ?? {};
+          Object.entries(nextRules).forEach(([dayKeyStr, rule]) => {
+            if (!rule || !SYNC_TEACHER_SLOT_KINDS.has(rule.kind)) return;
+            const dayKey = Number(dayKeyStr);
+            const prevRule = prevRules[dayKey];
+            const prevRuleIds = prevRule?.teacherIds ?? [];
+            const nextRuleIds = rule.teacherIds ?? [];
+            const prevRuleMode = prevRule?.teacherMode ?? 'agihan';
+            const nextRuleMode = rule.teacherMode ?? 'agihan';
+            if (
+              !arraysEqual(prevRuleIds, nextRuleIds) ||
+              prevRuleMode !== nextRuleMode
+            ) {
+              applySyncUpdate(
+                track,
+                pIdx,
+                rule.kind,
+                dayKey === -1 ? null : dayKey,
+                prevRuleIds,
+                nextRuleIds,
+                prevRuleMode,
+                nextRuleMode
+              );
+            }
+          });
+        });
+      });
+
+      return {
+        ...prev,
+        settings: next,
+        timetable: changed ? nextTimetable : prev.timetable,
+      };
+    });
   };
 
   // Teacher handlers
@@ -251,7 +483,73 @@ export default function App() {
     });
   };
 
-  // Smart Generation (preserves locked slots & skips pre-locked Perhimpunan/Subject slots!)
+  // Toggle lock for an entire class schedule
+  const handleToggleLockClass = (classId: string) => {
+    const targetClass = state.classes.find((c) => c.id === classId);
+    if (!targetClass) return;
+    const nextLocked = !targetClass.isScheduleLocked;
+
+    setState((prev) => ({
+      ...prev,
+      classes: prev.classes.map((c) =>
+        c.id === classId ? { ...c, isScheduleLocked: nextLocked } : c
+      ),
+    }));
+
+    setBannerNotice({
+      type: 'success',
+      text: nextLocked
+        ? `Jadual kelas ${targetClass.name} telah dikunci. Penjanaan semula tidak akan mengganggu kelas ini.`
+        : `Jadual kelas ${targetClass.name} telah dibuka kunci dan boleh dijana semula atau disunting.`,
+    });
+  };
+
+  // Execute smart generation (preserves locked classes & locked individual slots)
+  const executeGenerateTimetable = () => {
+    const unlockedClasses = state.classes.filter((c) => !c.isScheduleLocked);
+    if (unlockedClasses.length === 0) {
+      setBannerNotice({
+        type: 'warning',
+        text: 'Semua kelas telah dikunci. Sila buka kunci sekurang-kurangnya satu kelas jika mahu menjana semula jadual.',
+      });
+      return;
+    }
+
+    const { timetable, report } = generateSmartTimetable({
+      settings: state.settings,
+      teachers: state.teachers,
+      classes: state.classes,
+      subjects: state.subjects,
+      mappings: state.mappings,
+      existingTimetable: state.timetable,
+    });
+
+    const lockedClassCount = state.classes.filter(
+      (c) => c.isScheduleLocked
+    ).length;
+
+    setTimetableHistory([]);
+    setState((prev) => ({
+      ...prev,
+      timetable,
+      lastReport: report,
+    }));
+    setActiveTab('jadual-induk');
+
+    if (report.unplacedItems.length > 0) {
+      setBannerNotice({
+        type: 'warning',
+        text: `Jadual dijana (${report.placedPeriods}/${report.requestedPeriods} waktu PdP untuk ${unlockedClasses.length} kelas tidak dikunci; ${lockedClassCount} kelas dikunci dikekalkan). Sila semak ${report.unplacedItems.length} item yang memerlukan pelarasan beban guru/kelas.`,
+      });
+    } else {
+      setBannerNotice({
+        type: 'success',
+        text: `Jadual berjaya dijana untuk ${unlockedClasses.length} kelas (${report.placedPeriods} waktu PdP baru, ${lockedClassCount} kelas dikunci & ${report.lockedPreservedCount} slot dikunci dikekalkan) dengan sifar pertembungan!`,
+      });
+    }
+  };
+
+  // Smart Generation entrypoint with safety prompt when timetable already exists
   const handleGenerateTimetable = () => {
     if (
       state.teachers.length === 0 ||
@@ -277,64 +575,54 @@ export default function App() {
       return;
     }
 
-    const { timetable, report } = generateSmartTimetable({
-      settings: state.settings,
-      teachers: state.teachers,
-      classes: state.classes,
-      subjects: state.subjects,
-      mappings: state.mappings,
-      existingTimetable: state.timetable,
-    });
-
-    setTimetableHistory([]);
-    setState((prev) => ({
-      ...prev,
-      timetable,
-      lastReport: report,
-    }));
-    setActiveTab('jadual-induk');
-
-    if (report.unplacedItems.length > 0) {
+    if (state.classes.every((c) => c.isScheduleLocked)) {
       setBannerNotice({
         type: 'warning',
-        text: `Jadual dijana (${report.placedPeriods}/${report.requestedPeriods} waktu PdP). Sila semak ${report.unplacedItems.length} item yang memerlukan pelarasan beban guru/kelas.`,
+        text: 'Semua kelas telah dikunci. Sila buka kunci sekurang-kurangnya satu kelas jika mahu menjana semula jadual.',
       });
-    } else {
-      setBannerNotice({
-        type: 'success',
-        text: `Jadual KP27 & KSSR/KSSM berjaya dijana (${report.placedPeriods} waktu PdP, ${report.lockedPreservedCount} slot dikunci dikekalkan) dengan sifar pertembungan!`,
-      });
+      return;
     }
+
+    if (state.timetable.length > 0) {
+      setConfirmGenerateOpen(true);
+      return;
+    }
+
+    executeGenerateTimetable();
   };
 
-  // Drag & Drop slot move / swap in Jadual Induk
+  // Drag & Drop slot move / swap in Jadual Induk / Jadual Kelas
   const handleMoveOrSwapSlot = (
     movingSlotId: string,
     targetDay: number,
     targetPeriod: number
   ) => {
+    const moving = state.timetable.find((s) => s.id === movingSlotId);
+    if (!moving) return;
+    const cls = state.classes.find((c) => c.id === moving.classId);
+    if (cls?.isScheduleLocked) return;
+
+    setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+
     setState((prev) => {
-      const moving = prev.timetable.find((s) => s.id === movingSlotId);
-      if (!moving) return prev;
-
-      setTimetableHistory((hist) => [...hist.slice(-19), prev.timetable]);
-
+      const currentMoving = prev.timetable.find((s) => s.id === movingSlotId);
+      if (!currentMoving) return prev;
       const occupant = prev.timetable.find(
         (s) =>
-          s.classId === moving.classId &&
+          s.classId === currentMoving.classId &&
           s.dayIndex === targetDay &&
           s.periodIndex === targetPeriod
       );
 
       const nextTimetable = prev.timetable.map((s) => {
-        if (s.id === moving.id) {
+        if (s.id === currentMoving.id) {
           return { ...s, dayIndex: targetDay, periodIndex: targetPeriod };
         }
         if (occupant && s.id === occupant.id) {
           return {
             ...s,
-            dayIndex: moving.dayIndex,
-            periodIndex: moving.periodIndex,
+            dayIndex: currentMoving.dayIndex,
+            periodIndex: currentMoving.periodIndex,
           };
         }
         return s;
@@ -344,10 +632,27 @@ export default function App() {
     });
   };
 
-  // Manual slot lock / edit / Perhimpunan in Jadual Induk or Jadual Kelas (auto-syncs to TeacherTimetableView!)
+  // Manual slot lock / edit / Perhimpunan in Jadual Induk or Jadual Kelas
+  // (auto-syncs to TeacherTimetableView & syncs PK/Literasi/Numerasi teachers back to Tetapan Sekolah)
   const handleSaveManualSlot = (slot: TimetableSlot) => {
+    const targetCls = state.classes.find((c) => c.id === slot.classId);
+    if (targetCls?.isScheduleLocked) return;
+
+    setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+
     setState((prev) => {
-      setTimetableHistory((hist) => [...hist.slice(-19), prev.timetable]);
+      const cls = prev.classes.find((c) => c.id === slot.classId);
+      if (cls?.isScheduleLocked) return prev;
+
+      const oldSlot = prev.timetable.find(
+        (s) =>
+          s.id === slot.id ||
+          (s.classId === slot.classId &&
+            s.dayIndex === slot.dayIndex &&
+            s.periodIndex === slot.periodIndex)
+      );
+      const oldTeacherIds = oldSlot?.teacherIds ?? [];
+
       const withoutTargetCell = prev.timetable.filter(
         (s) =>
           !(
@@ -357,53 +662,185 @@ export default function App() {
               s.periodIndex === slot.periodIndex)
           )
       );
+
+      let nextSettings = prev.settings;
+      const slotKind = slot.slotKind;
+      if (slotKind && SYNC_TEACHER_SLOT_KINDS.has(slotKind)) {
+        const track = getTrackForCurriculum(
+          cls?.defaultCurriculum ?? slot.curriculum
+        );
+        const sourceSlots =
+          track === 'KP27'
+            ? prev.settings.kp27Slots
+            : prev.settings.kssrKssmSlots;
+        const tpl = sourceSlots[slot.periodIndex];
+
+        if (tpl) {
+          const updatedTpl = { ...tpl };
+          let tplChanged = false;
+
+          if (tpl.kind === slotKind) {
+            const mergedDefaults = mergeSlotTeachersIntoSettingList(
+              tpl.defaultTeacherIds,
+              oldTeacherIds,
+              slot.teacherIds,
+              slot.isCoTeaching
+            );
+            updatedTpl.defaultTeacherIds = mergedDefaults;
+            if (slot.isCoTeaching || slot.teacherIds.length >= 2) {
+              updatedTpl.defaultTeacherMode = 'co_teaching';
+            }
+            tplChanged = true;
+          }
+
+          if (tpl.lockedSubjectByDay) {
+            const nextLockedMap = { ...tpl.lockedSubjectByDay };
+            let lockedMapChanged = false;
+            [slot.dayIndex, -1].forEach((dayKey) => {
+              const rule = nextLockedMap[dayKey];
+              if (rule && rule.kind === slotKind) {
+                nextLockedMap[dayKey] = {
+                  ...rule,
+                  teacherIds: mergeSlotTeachersIntoSettingList(
+                    rule.teacherIds,
+                    oldTeacherIds,
+                    slot.teacherIds,
+                    slot.isCoTeaching
+                  ),
+                  ...(slot.isCoTeaching || slot.teacherIds.length >= 2
+                    ? { teacherMode: 'co_teaching' as const }
+                    : {}),
+                };
+                lockedMapChanged = true;
+              }
+            });
+            if (lockedMapChanged) {
+              updatedTpl.lockedSubjectByDay = nextLockedMap;
+              tplChanged = true;
+            }
+          }
+
+          if (tplChanged) {
+            const nextTrackSlots = sourceSlots.map((item, idx) =>
+              idx === slot.periodIndex ? updatedTpl : item
+            );
+            nextSettings =
+              track === 'KP27'
+                ? { ...prev.settings, kp27Slots: nextTrackSlots }
+                : { ...prev.settings, kssrKssmSlots: nextTrackSlots };
+          }
+        }
+      }
+
       return {
         ...prev,
+        settings: nextSettings,
         timetable: [...withoutTargetCell, slot],
       };
     });
   };
 
   const handleClearManualSlot = (slotId: string) => {
-    setState((prev) => {
-      setTimetableHistory((hist) => [...hist.slice(-19), prev.timetable]);
-      return {
-        ...prev,
-        timetable: prev.timetable.filter((s) => s.id !== slotId),
-      };
-    });
+    const target = state.timetable.find((s) => s.id === slotId);
+    if (!target) return;
+    const cls = state.classes.find((c) => c.id === target.classId);
+    if (cls?.isScheduleLocked) return;
+
+    setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+    setState((prev) => ({
+      ...prev,
+      timetable: prev.timetable.filter((s) => s.id !== slotId),
+    }));
   };
 
   const handleToggleLockSlot = (slotId: string) => {
-    setState((prev) => ({
-      ...prev,
-      timetable: prev.timetable.map((s) =>
-        s.id === slotId ? { ...s, locked: !s.locked } : s
-      ),
-    }));
+    setState((prev) => {
+      const target = prev.timetable.find((s) => s.id === slotId);
+      if (!target) return prev;
+      const cls = prev.classes.find((c) => c.id === target.classId);
+      if (cls?.isScheduleLocked) return prev;
+
+      return {
+        ...prev,
+        timetable: prev.timetable.map((s) =>
+          s.id === slotId ? { ...s, locked: !s.locked } : s
+        ),
+      };
+    });
   };
 
   const handleUndoLastMove = () => {
     if (timetableHistory.length === 0) return;
     const previous = timetableHistory[timetableHistory.length - 1];
+    const lockedIds = new Set(
+      state.classes.filter((c) => c.isScheduleLocked).map((c) => c.id)
+    );
+    const restoredTimetable =
+      lockedIds.size > 0
+        ? [
+            ...state.timetable.filter((s) => lockedIds.has(s.classId)),
+            ...previous.filter((s) => !lockedIds.has(s.classId)),
+          ]
+        : previous;
+
     setTimetableHistory((hist) => hist.slice(0, -1));
-    setState((prev) => ({ ...prev, timetable: previous }));
+    setState((prev) => ({ ...prev, timetable: restoredTimetable }));
+    setBannerNotice({
+      type: 'success',
+      text: 'Gerakan terakhir telah diundur.',
+    });
   };
 
   const handleResetGeneratedTimetable = () => {
-    setState((prev) => {
-      if (prev.timetable.length > 0) {
-        setTimetableHistory((hist) => [...hist.slice(-19), prev.timetable]);
-      }
-      return {
-        ...prev,
-        timetable: [],
-        lastReport: null,
-      };
-    });
+    const lockedIds = new Set(
+      state.classes.filter((c) => c.isScheduleLocked).map((c) => c.id)
+    );
+    if (state.classes.length > 0 && lockedIds.size === state.classes.length) {
+      setBannerNotice({
+        type: 'warning',
+        text: 'Kelas yang dikunci tidak boleh direset melainkan kunci dibuka dahulu.',
+      });
+      return;
+    }
+
+    if (state.timetable.length > 0) {
+      setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+    }
+    setState((prev) => ({
+      ...prev,
+      timetable: prev.timetable.filter((s) => lockedIds.has(s.classId)),
+      lastReport: null,
+    }));
     setBannerNotice({
       type: 'success',
-      text: 'Janaan jadual telah direset. Semua data guru, kelas, subjek dan pemetaan dikekalkan.',
+      text:
+        lockedIds.size > 0
+          ? `Janaan jadual bagi kelas tidak dikunci telah direset (${lockedIds.size} kelas yang dikunci kekal terpelihara).`
+          : 'Janaan jadual telah direset. Semua data guru, kelas, subjek dan pemetaan dikekalkan.',
+    });
+  };
+
+  const handleResetClassTimetable = (classId: string) => {
+    const targetClass = state.classes.find((c) => c.id === classId);
+    if (!targetClass) return;
+    if (targetClass.isScheduleLocked) {
+      setBannerNotice({
+        type: 'warning',
+        text: `Kelas ${targetClass.name} sedang dikunci. Kelas yang dikunci tidak boleh direset melainkan kunci dibuka dahulu.`,
+      });
+      return;
+    }
+    const hasClassSlots = state.timetable.some((s) => s.classId === classId);
+    if (hasClassSlots) {
+      setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+    }
+    setState((prev) => ({
+      ...prev,
+      timetable: prev.timetable.filter((s) => s.classId !== classId),
+    }));
+    setBannerNotice({
+      type: 'success',
+      text: `Janaan jadual bagi kelas ${targetClass.name} telah direset.`,
     });
   };
 
@@ -499,22 +936,30 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+    <div
+      className={`min-h-screen flex flex-col transition-colors duration-300 ${
+        themeMode === 'glass'
+          ? 'bg-transparent text-slate-900'
+          : themeMode === 'dark'
+          ? 'bg-[#0b1120] text-slate-100'
+          : 'bg-[#F8FAFC] text-slate-900'
+      }`}
+    >
       {/* Top Bar Contract: 3 zones (Wordmark | Concise Nav Links | 1 Primary CTA) */}
-      <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-8">
+      <header className="no-print sticky top-0 z-30 glass-shell-header bg-white dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between gap-8">
         <button
           type="button"
           onClick={() => setActiveTab('tetapan')}
           className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
         >
           <CuteSchoolMascotIcon className="w-8 h-8" />
-          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
+          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
             JadualGenerator
           </span>
         </button>
 
         <nav
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
+          className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           aria-label="Navigasi utama"
         >
           {(
@@ -532,8 +977,8 @@ export default function App() {
               onClick={() => setActiveTab(nav.id)}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
                 activeTab === nav.id
-                  ? 'border-blue-600 text-blue-700 font-semibold'
-                  : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                  ? 'border-blue-600 dark:border-blue-400 text-blue-700 dark:text-blue-400 font-semibold'
+                  : 'border-transparent hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-600'
               }`}
             >
               {nav.label}
@@ -559,6 +1004,10 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           schoolLevel={state.settings.schoolLevel}
+          themeMode={themeMode}
+          onChangeTheme={(mode) =>
+            handleUpdateSettings({ ...state.settings, themeMode: mode })
+          }
           counts={{
             teachers: state.teachers.length,
             classes: state.classes.length,
@@ -574,22 +1023,22 @@ export default function App() {
             <div
               className={`no-print mb-5 px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-sm ${
                 bannerNotice.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
               }`}
             >
               <div className="flex items-center gap-2.5">
                 {bannerNotice.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 ) : (
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 )}
                 <span className="font-medium">{bannerNotice.text}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setBannerNotice(null)}
-                className="p-1 rounded hover:bg-black/5 shrink-0"
+                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
                 aria-label="Tutup notis"
               >
                 <X className="w-4 h-4" />
@@ -625,6 +1074,7 @@ export default function App() {
             <ClassesPanel
               schoolLevel={state.settings.schoolLevel}
               classes={state.classes}
+              teachers={state.teachers}
               subjects={state.subjects}
               mappings={state.mappings}
               onAddClasses={handleAddClasses}
@@ -635,6 +1085,7 @@ export default function App() {
 
           {activeTab === 'subjek' && (
             <SubjectsPanel
+              schoolLevel={state.settings.schoolLevel}
               subjects={state.subjects}
               onAddSubjectRows={handleAddSubjectRows}
               onUpdateSubject={handleUpdateSubject}
@@ -644,6 +1095,7 @@ export default function App() {
 
           {activeTab === 'pemetaan' && (
             <MappingPanel
+              schoolLevel={state.settings.schoolLevel}
               teachers={state.teachers}
               classes={state.classes}
               subjects={state.subjects}
@@ -669,11 +1121,12 @@ export default function App() {
               onSaveManualSlot={handleSaveManualSlot}
               onClearManualSlot={handleClearManualSlot}
               onToggleLockSlot={handleToggleLockSlot}
+              onToggleLockClass={handleToggleLockClass}
               onUndoLastMove={handleUndoLastMove}
               canUndo={timetableHistory.length > 0}
               onGenerate={handleGenerateTimetable}
               onResetTimetable={handleResetGeneratedTimetable}
-              onExportPDF={() => exportMasterTimetablePDF(exportCtx)}
+              onExportPDF={() => setPdfPreviewRequest({ mode: 'master' })}
               onExportExcel={() => exportTimetableExcel(exportCtx)}
             />
           )}
@@ -691,9 +1144,13 @@ export default function App() {
               onSaveManualSlot={handleSaveManualSlot}
               onClearManualSlot={handleClearManualSlot}
               onToggleLockSlot={handleToggleLockSlot}
+              onToggleLockClass={handleToggleLockClass}
               onUndoLastMove={handleUndoLastMove}
               canUndo={timetableHistory.length > 0}
-              onExportClassPDF={(cid) => exportClassTimetablePDF(exportCtx, cid)}
+              onResetClassTimetable={handleResetClassTimetable}
+              onExportClassPDF={(cid) =>
+                setPdfPreviewRequest({ mode: 'class', classId: cid })
+              }
               onExportExcel={() => exportTimetableExcel(exportCtx)}
             />
           )}
@@ -707,7 +1164,7 @@ export default function App() {
               timetable={state.timetable}
               clashes={clashes}
               onExportTeacherPDF={(tid) =>
-                exportTeacherTimetablePDF(exportCtx, tid)
+                setPdfPreviewRequest({ mode: 'teacher', teacherId: tid })
               }
               onExportExcel={() => exportTimetableExcel(exportCtx)}
             />
@@ -752,6 +1209,113 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <PdfPreviewModal
+        request={pdfPreviewRequest}
+        settings={state.settings}
+        teachers={state.teachers}
+        classes={state.classes}
+        subjects={state.subjects}
+        timetable={state.timetable}
+        onUpdateSettings={handleUpdateSettings}
+        onUpdateClass={handleUpdateClass}
+        onDownloadPDF={(effectiveDate, schoolYear) => {
+          if (!pdfPreviewRequest) return;
+          const ctxWithOverrides = {
+            ...exportCtx,
+            settings: {
+              ...exportCtx.settings,
+              effectiveDate,
+              schoolYear,
+            },
+          };
+          if (pdfPreviewRequest.mode === 'class') {
+            exportClassTimetablePDF(
+              ctxWithOverrides,
+              pdfPreviewRequest.classId
+            );
+          } else if (pdfPreviewRequest.mode === 'teacher') {
+            exportTeacherTimetablePDF(
+              ctxWithOverrides,
+              pdfPreviewRequest.teacherId
+            );
+          } else {
+            exportMasterTimetablePDF(ctxWithOverrides);
+          }
+        }}
+        onClose={() => setPdfPreviewRequest(null)}
+      />
+
+      {confirmGenerateOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-generate-title"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+            <div className="px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800 flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h2
+                  id="confirm-generate-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  Adakah jadual yang dijana telah dikunci?
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Hanya kelas yang belum dijana dan tidak dikunci akan dijana
+                  semula. Kelas yang telah dikunci akan dikekalkan tanpa
+                  sebarang gangguan.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Kelas dikunci (kekal):
+                </span>
+                <span className="font-bold text-amber-700 dark:text-amber-300">
+                  {state.classes.filter((c) => c.isScheduleLocked).length} kelas
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Kelas akan dijana semula:
+                </span>
+                <span className="font-bold text-blue-700 dark:text-blue-300">
+                  {state.classes.filter((c) => !c.isScheduleLocked).length}{' '}
+                  kelas
+                </span>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 flex items-center justify-end gap-2.5 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmGenerateOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              >
+                Tidak
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmGenerateOpen(false);
+                  executeGenerateTimetable();
+                }}
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors shadow-xs"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Ya
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

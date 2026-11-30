@@ -1,0 +1,938 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ScheduleTrack,
+  SchoolClass,
+  SchoolSettings,
+  Subject,
+  Teacher,
+  TimetableSlot,
+} from '../types/timetable';
+import {
+  computeTrackPeriodTimes,
+  getDayNames,
+  getDefaultKokurikulumDayIndex,
+  getMaxSlotsForDay,
+  getTrackForCurriculum,
+} from '../utils/timeSlots';
+import { getClassTeacherDisplayName } from '../utils/exportTimetable';
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  UserCheck,
+  X,
+} from 'lucide-react';
+
+export type PdfPreviewRequest =
+  | { mode: 'class'; classId: string | 'ALL' }
+  | { mode: 'teacher'; teacherId: string | 'ALL' }
+  | { mode: 'master' };
+
+interface PdfPreviewModalProps {
+  request: PdfPreviewRequest | null;
+  settings: SchoolSettings;
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  subjects: Subject[];
+  timetable: TimetableSlot[];
+  onUpdateSettings: (next: SchoolSettings) => void;
+  onUpdateClass: (cls: SchoolClass) => void;
+  onDownloadPDF: (effectiveDate: string, schoolYear: string) => void;
+  onClose: () => void;
+}
+
+function formatCompactTime(hhmm: string): string {
+  return hhmm.replace(/^0(\d):/, '$1:');
+}
+
+export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
+  request,
+  settings,
+  teachers,
+  classes,
+  subjects,
+  timetable,
+  onUpdateSettings,
+  onUpdateClass,
+  onDownloadPDF,
+  onClose,
+}) => {
+  const [effectiveDate, setEffectiveDate] = useState(
+    settings.effectiveDate ?? ''
+  );
+  const [schoolYear, setSchoolYear] = useState(
+    settings.schoolYear?.trim() || String(new Date().getFullYear())
+  );
+  const [pageIndex, setPageIndex] = useState(0);
+
+  useEffect(() => {
+    if (request) {
+      setEffectiveDate(settings.effectiveDate ?? '');
+      setSchoolYear(
+        settings.schoolYear?.trim() || String(new Date().getFullYear())
+      );
+      setPageIndex(0);
+    }
+  }, [request, settings.effectiveDate, settings.schoolYear]);
+
+  const days = getDayNames(settings.dayPattern);
+  const subjectMap = useMemo(
+    () => new Map(subjects.map((s) => [s.id, s])),
+    [subjects]
+  );
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((t) => [t.id, t])),
+    [teachers]
+  );
+  const classMap = useMemo(
+    () => new Map(classes.map((c) => [c.id, c])),
+    [classes]
+  );
+
+  const pages = useMemo(() => {
+    if (!request) return [];
+    if (request.mode === 'class') {
+      const list =
+        request.classId === 'ALL'
+          ? classes
+          : classes.filter((c) => c.id === request.classId);
+      return list.map((cls) => ({
+        key: cls.id,
+        label: `Kelas: ${cls.name}`,
+        cls,
+      }));
+    }
+    if (request.mode === 'teacher') {
+      const list =
+        request.teacherId === 'ALL'
+          ? teachers
+          : teachers.filter((t) => t.id === request.teacherId);
+      return list.map((teacher) => ({
+        key: teacher.id,
+        label: `Guru: ${teacher.name}`,
+        teacher,
+      }));
+    }
+    const masterPages: {
+      key: string;
+      label: string;
+      track: ScheduleTrack;
+      title: string;
+      classes: SchoolClass[];
+      dayIndex: number;
+      dayName: string;
+    }[] = [];
+    const tracks: {
+      track: ScheduleTrack;
+      title: string;
+      classes: SchoolClass[];
+    }[] = [
+      {
+        track: 'KP27',
+        title: 'JADUAL INDUK ALIRAN KP27',
+        classes: classes.filter((c) => c.defaultCurriculum === 'KP27'),
+      },
+      {
+        track: 'KSSR_KSSM',
+        title: 'JADUAL INDUK ALIRAN KSSR / KSSM',
+        classes: classes.filter((c) => c.defaultCurriculum !== 'KP27'),
+      },
+    ];
+    tracks
+      .filter((t) => t.classes.length > 0)
+      .forEach((group) => {
+        days.forEach((dayName, dayIndex) => {
+          masterPages.push({
+            key: `${group.track}_${dayIndex}`,
+            label: `${group.track === 'KP27' ? 'KP27' : 'KSSR/KSSM'} · ${dayName}`,
+            track: group.track,
+            title: group.title,
+            classes: group.classes,
+            dayIndex,
+            dayName,
+          });
+        });
+      });
+    return masterPages;
+  }, [request, classes, teachers, days]);
+
+  if (!request) return null;
+
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const currentPage = pages[safePageIndex];
+
+  const handleEffectiveDateChange = (val: string) => {
+    setEffectiveDate(val);
+    onUpdateSettings({ ...settings, effectiveDate: val });
+  };
+
+  const handleSchoolYearChange = (val: string) => {
+    setSchoolYear(val);
+    onUpdateSettings({ ...settings, schoolYear: val });
+  };
+
+  const schoolNameUpper = settings.schoolName.trim().toUpperCase();
+  const displayEffective = effectiveDate.trim()
+    ? effectiveDate.trim().toUpperCase()
+    : '-';
+
+  return (
+    <div className="no-print fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+      <div className="bg-slate-100 dark:bg-slate-950 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-2xl w-full max-w-[1160px] max-h-[94vh] flex flex-col overflow-hidden">
+        {/* Top Bar */}
+        <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                Pratonton Cetakan PDF (
+                {request.mode === 'class'
+                  ? 'Jadual Kelas'
+                  : request.mode === 'teacher'
+                  ? 'Jadual Guru'
+                  : 'Jadual Induk'}
+                )
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Semak susun atur dan ubah tarikh berkuatkuasa sebelum memuat turun PDF.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={pages.length === 0}
+              onClick={() => onDownloadPDF(effectiveDate, schoolYear)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-40 shadow-xs transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              Muat Turun PDF
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+            >
+              <X className="w-4 h-4" />
+              Tutup
+            </button>
+          </div>
+        </div>
+
+        {/* Editable Effective Date & Page Controls */}
+        <div className="bg-slate-50 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Tarikh Berkuatkuasa:</span>
+              <input
+                type="text"
+                value={effectiveDate}
+                onChange={(e) => handleEffectiveDateChange(e.target.value)}
+                placeholder="Contoh: ISNIN 8 JUN 2026"
+                className="w-52 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </label>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span>Tahun:</span>
+              <input
+                type="text"
+                value={schoolYear}
+                onChange={(e) => handleSchoolYearChange(e.target.value)}
+                placeholder="2026"
+                className="w-20 px-2.5 py-1.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </label>
+
+            {request.mode === 'class' &&
+              currentPage &&
+              'cls' in currentPage && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Guru Kelas ({currentPage.cls.name}):</span>
+                  <input
+                    type="text"
+                    value={
+                      currentPage.cls.classTeacherName !== undefined
+                        ? currentPage.cls.classTeacherName
+                        : getClassTeacherDisplayName(currentPage.cls, teachers)
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onUpdateClass({
+                        ...currentPage.cls,
+                        classTeacherName: val,
+                        classTeacherId: val.trim()
+                          ? currentPage.cls.classTeacherId
+                          : undefined,
+                      });
+                    }}
+                    placeholder="Nama penuh guru kelas..."
+                    className="w-60 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </label>
+              )}
+          </div>
+
+          {pages.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePageIndex === 0}
+                onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                className="p-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
+                title="Halaman Sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <select
+                value={safePageIndex}
+                onChange={(e) => setPageIndex(Number(e.target.value))}
+                className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 max-w-[220px]"
+              >
+                {pages.map((p, idx) => (
+                  <option key={p.key} value={idx}>
+                    {idx + 1}/{pages.length} · {p.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={safePageIndex >= pages.length - 1}
+                onClick={() =>
+                  setPageIndex((p) => Math.min(pages.length - 1, p + 1))
+                }
+                className="p-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
+                title="Halaman Seterusnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Paper Preview Area */}
+        <div className="flex-1 overflow-auto p-4 sm:p-6">
+          {!currentPage ? (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+              Tiada data jadual untuk dipratonton.
+            </div>
+          ) : request.mode === 'class' && 'cls' in currentPage ? (
+            (() => {
+              const cls = currentPage.cls;
+              const track = getTrackForCurriculum(cls.defaultCurriculum);
+              const periods = computeTrackPeriodTimes(settings, track);
+              const classTeacher = getClassTeacherDisplayName(cls, teachers);
+
+              return (
+                <div className="print-paper bg-white text-black mx-auto max-w-[1040px] p-6 sm:p-8 shadow-lg border border-slate-300 rounded-xs">
+                  {/* Header matching Image 3 */}
+                  <div className="relative flex items-start justify-between mb-1 min-h-[76px]">
+                    <div className="flex flex-col items-start min-w-[140px]">
+                      {settings.schoolLogoDataUrl && (
+                        <img
+                          src={settings.schoolLogoDataUrl}
+                          alt="Logo Sekolah"
+                          className="w-16 h-16 object-contain mb-1"
+                        />
+                      )}
+                      {schoolNameUpper && (
+                        <div className="text-[10px] font-bold tracking-tight uppercase">
+                          {schoolNameUpper}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 text-center pt-1">
+                      <div className="text-lg sm:text-xl font-extrabold tracking-wide uppercase">
+                        JADUAL WAKTU PERSEKOLAHAN {schoolYear || '2026'}
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold uppercase mt-0.5">
+                        {cls.name}
+                      </div>
+                    </div>
+
+                    <div className="min-w-[180px] flex flex-col items-end justify-end self-end pb-0.5">
+                      <div className="text-[11px] font-semibold uppercase text-right">
+                        GURU KELAS :{' '}
+                        {classTeacher ? classTeacher.toUpperCase() : '-'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Table matching Image 3 */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse border-2 border-black text-center table-fixed">
+                      <thead>
+                        <tr>
+                          <th className="border border-black w-20 py-1 bg-white" />
+                          {periods.map((p) => (
+                            <th
+                              key={p.id}
+                              className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
+                                p.kind === 'rehat' ? 'w-[52px]' : ''
+                              }`}
+                            >
+                              <div className="text-xs font-extrabold leading-tight">
+                                {p.kind === 'rehat' ? 'R' : p.periodNumber}
+                              </div>
+                              {p.kind === 'rehat' ? (
+                                <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
+                                  <div>{formatCompactTime(p.start)} -</div>
+                                  <div>{formatCompactTime(p.end)}</div>
+                                </div>
+                              ) : (
+                                <div className="text-[8.5px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                  {formatCompactTime(p.start)}-
+                                  {formatCompactTime(p.end)}
+                                </div>
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {days.map((dayName, dayIndex) => {
+                          const dayLimit = getMaxSlotsForDay(
+                            settings,
+                            track,
+                            dayIndex
+                          );
+                          return (
+                            <tr key={dayName} className="h-[68px]">
+                              <td className="border border-black font-extrabold text-xs uppercase bg-white">
+                                {dayName}
+                              </td>
+                              {periods.map((p) => {
+                                if (p.kind === 'rehat') {
+                                  if (dayIndex !== 0) return null;
+                                  return (
+                                    <td
+                                      key={p.id}
+                                      rowSpan={days.length}
+                                      className="border border-black bg-white align-middle"
+                                    >
+                                      <div className="flex items-center justify-center h-full">
+                                        <span className="font-extrabold text-sm tracking-widest uppercase [writing-mode:vertical-rl] rotate-180">
+                                          REHAT
+                                        </span>
+                                      </div>
+                                    </td>
+                                  );
+                                }
+
+                                if (p.periodIndex >= dayLimit) {
+                                  return (
+                                    <td
+                                      key={p.id}
+                                      className="border border-black bg-white"
+                                    />
+                                  );
+                                }
+
+                                const slot = timetable.find(
+                                  (s) =>
+                                    s.classId === cls.id &&
+                                    s.dayIndex === dayIndex &&
+                                    s.periodIndex === p.periodIndex
+                                );
+                                if (!slot) {
+                                  return (
+                                    <td
+                                      key={p.id}
+                                      className="border border-black bg-white"
+                                    />
+                                  );
+                                }
+
+                                const subj = slot.subjectId
+                                  ? subjectMap.get(slot.subjectId)
+                                  : undefined;
+                                const subjCode =
+                                  slot.slotKind === 'perhimpunan'
+                                    ? 'PER'
+                                    : subj?.code ||
+                                      subj?.name ||
+                                      slot.customLabel ||
+                                      '';
+                                const tCodes = slot.teacherIds
+                                  .map(
+                                    (tid) =>
+                                      teacherMap.get(tid)?.code ||
+                                      teacherMap.get(tid)?.name.split(' ')[0] ||
+                                      ''
+                                  )
+                                  .filter(Boolean)
+                                  .join(' / ');
+
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-black bg-white p-1 relative align-middle"
+                                  >
+                                    <div className="h-full flex flex-col items-center justify-center">
+                                      <span className="font-extrabold text-sm uppercase leading-tight">
+                                        {subjCode}
+                                      </span>
+                                    </div>
+                                    {tCodes &&
+                                      slot.slotKind !== 'perhimpunan' && (
+                                        <div className="absolute bottom-0.5 left-1 text-[8.5px] font-medium uppercase leading-none truncate max-w-[92%]">
+                                          {tCodes}
+                                        </div>
+                                      )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Footer without aSc footnote */}
+                  <div className="mt-4 flex items-center justify-between text-xs font-medium px-2">
+                    <div>BERKUATKUASA : {displayEffective}</div>
+                    <div className="pr-44">DISAHKAN OLEH :</div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : request.mode === 'teacher' && 'teacher' in currentPage ? (
+            (() => {
+              const teacher = currentPage.teacher;
+              const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
+              const kssrPeriods = computeTrackPeriodTimes(
+                settings,
+                'KSSR_KSSM'
+              );
+              const teacherSlots = timetable.filter((s) =>
+                s.teacherIds.includes(teacher.id)
+              );
+              const maxSlots = Math.max(
+                kp27Periods.length,
+                kssrPeriods.length
+              );
+              const teacherTracks = new Set(
+                teacherSlots.map((s) => {
+                  const c = classMap.get(s.classId);
+                  return getTrackForCurriculum(
+                    c?.defaultCurriculum ?? s.curriculum
+                  );
+                })
+              );
+              const primaryPeriods =
+                teacherTracks.size === 1 && teacherTracks.has('KP27')
+                  ? kp27Periods
+                  : kssrPeriods.length > 0
+                  ? kssrPeriods
+                  : kp27Periods;
+              const headerPeriods = Array.from(
+                { length: maxSlots },
+                (_, i) =>
+                  primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i]
+              ).filter(Boolean);
+
+              const fullRehatCols = new Set<number>();
+              for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
+                const pInfo =
+                  primaryPeriods[pIdx] ??
+                  kssrPeriods[pIdx] ??
+                  kp27Periods[pIdx];
+                const isRehatDef =
+                  pInfo?.kind === 'rehat' ||
+                  kssrPeriods[pIdx]?.kind === 'rehat' ||
+                  kp27Periods[pIdx]?.kind === 'rehat';
+                if (!isRehatDef) continue;
+                const hasAnyClassInCol = days.some((_, dIdx) =>
+                  teacherSlots.some(
+                    (s) => s.dayIndex === dIdx && s.periodIndex === pIdx
+                  )
+                );
+                if (!hasAnyClassInCol) fullRehatCols.add(pIdx);
+              }
+
+              return (
+                <div className="print-paper bg-white text-black mx-auto max-w-[1040px] p-6 sm:p-8 shadow-lg border border-slate-300 rounded-xs">
+                  {/* Header matching Image 2 */}
+                  <div className="relative flex items-start justify-between mb-1 min-h-[76px]">
+                    <div className="flex flex-col items-start min-w-[140px]">
+                      {settings.schoolLogoDataUrl && (
+                        <img
+                          src={settings.schoolLogoDataUrl}
+                          alt="Logo Sekolah"
+                          className="w-16 h-16 object-contain mb-1"
+                        />
+                      )}
+                      {schoolNameUpper && (
+                        <div className="text-[10px] font-bold tracking-tight uppercase">
+                          {schoolNameUpper}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 text-center pt-1">
+                      <div className="text-lg sm:text-xl font-extrabold tracking-wide uppercase">
+                        JADUAL WAKTU GURU PERSEKOLAHAN {schoolYear || '2026'}
+                      </div>
+                      <div className="text-base sm:text-lg font-medium uppercase mt-0.5">
+                        {teacher.name}
+                      </div>
+                    </div>
+
+                    <div className="min-w-[140px]" />
+                  </div>
+
+                  {/* Table matching Image 2 */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse border-2 border-black text-center table-fixed">
+                      <thead>
+                        <tr>
+                          <th className="border border-black w-20 py-1 bg-white" />
+                          {headerPeriods.map((p, idx) => (
+                            <th
+                              key={idx}
+                              className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
+                                p.kind === 'rehat' ? 'w-[52px]' : ''
+                              }`}
+                            >
+                              <div className="text-xs font-extrabold leading-tight">
+                                {p.kind === 'rehat'
+                                  ? 'R'
+                                  : p.periodNumber || idx + 1}
+                              </div>
+                              {p.kind === 'rehat' ? (
+                                <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
+                                  <div>{formatCompactTime(p.start)} -</div>
+                                  <div>{formatCompactTime(p.end)}</div>
+                                </div>
+                              ) : (
+                                <div className="text-[8.5px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                  {formatCompactTime(p.start)}-
+                                  {formatCompactTime(p.end)}
+                                </div>
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {days.map((dayName, dayIndex) => (
+                          <tr key={dayName} className="h-[68px]">
+                            <td className="border border-black font-extrabold text-xs uppercase bg-white">
+                              {dayName}
+                            </td>
+                            {Array.from({ length: maxSlots }).map((_, pIdx) => {
+                              if (fullRehatCols.has(pIdx)) {
+                                if (dayIndex !== 0) return null;
+                                return (
+                                  <td
+                                    key={pIdx}
+                                    rowSpan={days.length}
+                                    className="border border-black bg-white align-middle"
+                                  >
+                                    <div className="flex items-center justify-center h-full">
+                                      <span className="font-extrabold text-sm tracking-widest uppercase [writing-mode:vertical-rl] rotate-180">
+                                        REHAT
+                                      </span>
+                                    </div>
+                                  </td>
+                                );
+                              }
+
+                              const matching = teacherSlots.filter(
+                                (s) =>
+                                  s.dayIndex === dayIndex &&
+                                  s.periodIndex === pIdx
+                              );
+                              if (matching.length === 0) {
+                                return (
+                                  <td
+                                    key={pIdx}
+                                    className="border border-black bg-white"
+                                  />
+                                );
+                              }
+
+                              const slot = matching[0];
+                              const cls = classMap.get(slot.classId);
+                              const subj = slot.subjectId
+                                ? subjectMap.get(slot.subjectId)
+                                : undefined;
+                              const subjCode =
+                                slot.slotKind === 'perhimpunan'
+                                  ? 'PER'
+                                  : subj?.code ||
+                                    subj?.name ||
+                                    slot.customLabel ||
+                                    '';
+                              const classLabel =
+                                matching.length > 1
+                                  ? matching
+                                      .map(
+                                        (m) =>
+                                          classMap.get(m.classId)?.name ?? ''
+                                      )
+                                      .join('/')
+                                  : cls?.name ?? '';
+                              const partners = slot.teacherIds
+                                .filter((id) => id !== teacher.id)
+                                .map(
+                                  (id) =>
+                                    teacherMap.get(id)?.code ||
+                                    teacherMap.get(id)?.name.split(' ')[0] ||
+                                    ''
+                                )
+                                .filter(Boolean);
+
+                              return (
+                                <td
+                                  key={pIdx}
+                                  className="border border-black bg-white p-1 relative align-middle"
+                                >
+                                  <div className="h-full flex items-center justify-center pb-2">
+                                    <span className="font-bold text-xs sm:text-sm uppercase leading-tight">
+                                      {subjCode}
+                                    </span>
+                                  </div>
+                                  {classLabel &&
+                                    slot.slotKind !== 'perhimpunan' && (
+                                      <div className="absolute bottom-0.5 right-1 text-[10px] font-extrabold uppercase leading-none truncate max-w-[90%]">
+                                        {classLabel}
+                                      </div>
+                                    )}
+                                  {partners.length > 0 && (
+                                    <div className="absolute bottom-0.5 left-1 text-[8px] text-slate-600 leading-none">
+                                      +{partners.join('/')}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Footer without aSc footnote */}
+                  <div className="mt-4 flex items-center justify-between text-xs font-medium px-2">
+                    <div>BERKUATKUASA : {displayEffective}</div>
+                    <div className="pr-44">DISAHKAN OLEH :</div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : 'track' in currentPage ? (
+            (() => {
+              const periods = computeTrackPeriodTimes(
+                settings,
+                currentPage.track
+              );
+              const defaultKokoDay = getDefaultKokurikulumDayIndex(
+                settings.dayPattern
+              );
+              const dayLimit = getMaxSlotsForDay(
+                settings,
+                currentPage.track,
+                currentPage.dayIndex
+              );
+
+              return (
+                <div className="print-paper bg-white text-slate-900 mx-auto max-w-[1060px] p-6 shadow-lg border border-slate-300 rounded-xs">
+                  <div className="flex items-center gap-3 mb-4">
+                    {settings.schoolLogoDataUrl && (
+                      <img
+                        src={settings.schoolLogoDataUrl}
+                        alt="Logo Sekolah"
+                        className="w-12 h-12 object-contain shrink-0"
+                      />
+                    )}
+                    <div>
+                      <div className="text-sm font-extrabold uppercase">
+                        {schoolNameUpper || 'JADUAL WAKTU SEKOLAH'} —{' '}
+                        {currentPage.title}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        Hari: {currentPage.dayName} · Tahun:{' '}
+                        {schoolYear || '2026'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse border border-slate-300 text-xs text-center">
+                      <thead>
+                        <tr
+                          className={
+                            currentPage.track === 'KP27'
+                              ? 'bg-indigo-700 text-white'
+                              : 'bg-blue-700 text-white'
+                          }
+                        >
+                          <th className="border border-slate-300 px-2 py-1.5 text-left w-28">
+                            Kelas
+                          </th>
+                          {periods.map((p) => {
+                            const dayRule =
+                              p.lockedSubjectByDay?.[currentPage.dayIndex] ??
+                              p.lockedSubjectByDay?.[-1];
+                            const hasExplicit = Boolean(
+                              p.lockedSubjectByDay &&
+                                Object.keys(p.lockedSubjectByDay).length > 0
+                            );
+                            const kind =
+                              p.kind === 'rehat'
+                                ? 'rehat'
+                                : dayRule
+                                ? dayRule.kind
+                                : hasExplicit
+                                ? 'pdp'
+                                : p.kind === 'perhimpunan'
+                                ? currentPage.dayIndex === 0
+                                  ? 'perhimpunan'
+                                  : 'pdp'
+                                : p.kind === 'kokurikulum'
+                                ? currentPage.dayIndex === defaultKokoDay
+                                  ? 'kokurikulum'
+                                  : 'pdp'
+                                : p.kind;
+                            const hdrCls =
+                              kind === 'rehat'
+                                ? 'bg-amber-500'
+                                : kind === 'pembentukan_karakter'
+                                ? 'bg-indigo-800'
+                                : kind === 'literasi'
+                                ? 'bg-sky-700'
+                                : kind === 'numerasi'
+                                ? 'bg-violet-700'
+                                : kind === 'kokurikulum'
+                                ? 'bg-emerald-700'
+                                : kind === 'perhimpunan'
+                                ? 'bg-teal-700'
+                                : '';
+                            return (
+                              <th
+                                key={p.id}
+                                className={`border border-slate-300 px-1 py-1.5 ${hdrCls}`}
+                              >
+                                <div className="text-[11px] font-bold">
+                                  {kind === 'rehat'
+                                    ? 'REHAT'
+                                    : `Slot ${p.periodNumber}`}
+                                </div>
+                                <div className="text-[9px] font-normal opacity-90">
+                                  {p.start}-{p.end}
+                                </div>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {currentPage.classes.map((cls) => (
+                          <tr key={cls.id}>
+                            <td className="border border-slate-300 px-2 py-2 text-left font-bold bg-slate-50">
+                              <div>{cls.name}</div>
+                              <div className="text-[9.5px] font-normal text-slate-500">
+                                {cls.defaultCurriculum}
+                              </div>
+                            </td>
+                            {periods.map((p) => {
+                              if (p.periodIndex >= dayLimit) {
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-slate-300 bg-slate-100 text-[9px] text-slate-400"
+                                  >
+                                    Pulang Awal
+                                  </td>
+                                );
+                              }
+                              if (p.kind === 'rehat') {
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-slate-300 bg-amber-50 text-[10px] font-bold text-amber-800"
+                                  >
+                                    REHAT
+                                  </td>
+                                );
+                              }
+                              const slot = timetable.find(
+                                (s) =>
+                                  s.classId === cls.id &&
+                                  s.dayIndex === currentPage.dayIndex &&
+                                  s.periodIndex === p.periodIndex
+                              );
+                              if (!slot) {
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-slate-300 bg-white"
+                                  />
+                                );
+                              }
+                              const subj = slot.subjectId
+                                ? subjectMap.get(slot.subjectId)
+                                : undefined;
+                              const code =
+                                slot.slotKind === 'perhimpunan'
+                                  ? 'PER'
+                                  : subj?.code ||
+                                    subj?.name ||
+                                    slot.customLabel ||
+                                    'SUB';
+                              const tCodes = slot.teacherIds
+                                .map(
+                                  (tid) =>
+                                    teacherMap.get(tid)?.code ||
+                                    teacherMap.get(tid)?.name.split(' ')[0] ||
+                                    ''
+                                )
+                                .filter(Boolean)
+                                .join('/');
+                              return (
+                                <td
+                                  key={p.id}
+                                  className="border border-slate-300 p-1"
+                                >
+                                  <div className="font-extrabold text-xs">
+                                    {code}
+                                  </div>
+                                  {tCodes && (
+                                    <div className="text-[9px] text-slate-600">
+                                      {tCodes}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {effectiveDate.trim() && (
+                    <div className="mt-4 flex items-center justify-between text-xs font-medium px-1">
+                      <div>BERKUATKUASA : {displayEffective}</div>
+                      <div className="pr-44">DISAHKAN OLEH :</div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

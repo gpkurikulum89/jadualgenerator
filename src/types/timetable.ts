@@ -6,6 +6,8 @@ export type ScheduleTrack = 'KP27' | 'KSSR_KSSM';
 
 export type DayPattern = 'isnin-jumaat' | 'ahad-khamis';
 
+export type ThemeMode = 'light' | 'dark' | 'glass';
+
 export type SlotKind =
   | 'pdp'
   | 'rehat'
@@ -86,6 +88,14 @@ export interface SchoolSettings {
   /** Per-day active slot limit (dayIndex 0..4 -> count of slots, e.g. early dismissal on Friday) */
   kp27MaxSlotsByDay: Record<number, number>;
   kssrKssmMaxSlotsByDay: Record<number, number>;
+  /** Uploaded school logo (PNG/JPEG data URL) saved in localStorage and embedded in generated PDFs */
+  schoolLogoDataUrl?: string;
+  /** Default effective date shown on printed PDFs (editable in PDF preview) */
+  effectiveDate?: string;
+  /** School year displayed on PDF header e.g. 2026 */
+  schoolYear?: string;
+  /** UI visual theme mode */
+  themeMode?: ThemeMode;
 }
 
 export interface Teacher {
@@ -100,7 +110,11 @@ export interface SchoolClass {
   id: string;
   name: string;
   levelNumber: number; // 1-6 (Tahun 1-6 / Tingkatan 1-6)
+  levelType?: 'Tahun' | 'Tingkatan';
   defaultCurriculum: CurriculumType;
+  classTeacherId?: string;
+  classTeacherName?: string;
+  isScheduleLocked?: boolean;
 }
 
 export interface Subject {
@@ -109,6 +123,7 @@ export interface Subject {
   code: string;
   color: string;
   iconKey: SubjectIconKey;
+  curriculumTag?: 'KP27' | 'KSSR_KSSM';
 }
 
 export interface TeacherAssignment {

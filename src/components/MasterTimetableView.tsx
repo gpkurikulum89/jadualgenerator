@@ -21,6 +21,7 @@ import {
 import { previewMoveClashes } from '../utils/scheduler';
 import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
 import { SlotEditorModal } from './SlotEditorModal';
+import { ConfirmPromptConfig, ConfirmPromptModal } from './ConfirmPromptModal';
 import {
   AlertTriangle,
   FileSpreadsheet,
@@ -32,6 +33,7 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Unlock,
   Users,
 } from 'lucide-react';
 
@@ -52,6 +54,7 @@ interface MasterTimetableViewProps {
   onSaveManualSlot: (slot: TimetableSlot) => void;
   onClearManualSlot: (slotId: string) => void;
   onToggleLockSlot: (slotId: string) => void;
+  onToggleLockClass: (classId: string) => void;
   onUndoLastMove: () => void;
   canUndo: boolean;
   onGenerate: () => void;
@@ -73,6 +76,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   onSaveManualSlot,
   onClearManualSlot,
   onToggleLockSlot,
+  onToggleLockClass,
   onUndoLastMove,
   canUndo,
   onGenerate,
@@ -95,7 +99,9 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
     periodIndex: number;
   } | null>(null);
   const [dropWarning, setDropWarning] = useState<string | null>(null);
-  const [confirmResetSchedule, setConfirmResetSchedule] = useState(false);
+  const [promptModal, setPromptModal] = useState<ConfirmPromptConfig | null>(
+    null
+  );
 
   // Slot lock/edit modal state
   const [editingCell, setEditingCell] = useState<{
@@ -114,6 +120,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   const kssrClasses = classes.filter(
     (c) => getTrackForCurriculum(c.defaultCurriculum) === 'KSSR_KSSM'
   );
+  const secondaryTrackLabel =
+    settings.schoolLevel === 'rendah' ? 'KSSR' : 'KSSM';
 
   const draggedSlot = draggedSlotId
     ? timetable.find((s) => s.id === draggedSlotId) ?? null
@@ -137,6 +145,63 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
         })
       : [];
 
+  const requestUndoWithConfirm = () => {
+    setPromptModal({
+      variant: 'confirm_undo',
+      title: 'Anda pasti?',
+      description:
+        'Adakah anda pasti mahu mengundur gerakan terakhir pada jadual?',
+      confirmLabel: 'Ya, Undur',
+      cancelLabel: 'Tidak',
+      onConfirm: () => {
+        onUndoLastMove();
+        setDropWarning(null);
+      },
+    });
+  };
+
+  const requestResetWithConfirm = () => {
+    const lockedClasses = classes.filter((c) => c.isScheduleLocked);
+    const unlockedClassesWithSlots = classes.filter(
+      (c) => !c.isScheduleLocked && timetable.some((s) => s.classId === c.id)
+    );
+
+    if (lockedClasses.length > 0 && unlockedClassesWithSlots.length === 0) {
+      setPromptModal({
+        variant: 'warning_only',
+        title: 'Kelas Dikunci',
+        description:
+          'Kelas yang dikunci tidak boleh direset melainkan kunci dibuka dahulu.',
+        warningText: `Kelas sedang dikunci: ${lockedClasses
+          .map((c) => c.name)
+          .join(', ')}.`,
+        confirmLabel: 'Faham',
+      });
+      return;
+    }
+
+    setPromptModal({
+      variant: 'confirm_reset',
+      title: 'Anda pasti?',
+      description:
+        lockedClasses.length > 0
+          ? 'Adakah anda pasti mahu mereset janaan jadual bagi kelas yang tidak dikunci sahaja?'
+          : 'Adakah anda pasti mahu mereset semua slot janaan jadual?',
+      warningText:
+        lockedClasses.length > 0
+          ? `Peringatan: Kelas yang dikunci (${lockedClasses
+              .map((c) => c.name)
+              .join(', ')}) tidak boleh direset melainkan kunci dibuka dahulu.`
+          : undefined,
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+      onConfirm: () => {
+        onResetTimetable();
+        setDropWarning(null);
+      },
+    });
+  };
+
   const handleDropOnCell = (
     classId: string,
     dayIndex: number,
@@ -150,6 +215,14 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       return;
     }
     const targetCls = classes.find((c) => c.id === classId);
+    if (targetCls?.isScheduleLocked) {
+      setDropWarning(
+        `Jadual kelas ${targetCls.name} telah dikunci. Sila buka kunci kelas terlebih dahulu.`
+      );
+      setDraggedSlotId(null);
+      setHoverTarget(null);
+      return;
+    }
     const targetTrack = getTrackForCurriculum(
       targetCls?.defaultCurriculum ?? 'KSSR'
     );
@@ -220,26 +293,28 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
     const dayLimit = getMaxSlotsForDay(settings, track, selectedDay);
 
     return (
-      <div className="print-area bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <div className="print-area bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span
               className={`px-2.5 py-0.5 rounded-md text-xs font-bold text-white ${
                 track === 'KP27' ? 'bg-indigo-600' : 'bg-blue-600'
               }`}
             >
-              {track === 'KP27' ? 'KP27' : 'KSSR / KSSM'}
+              {track === 'KP27' ? 'KP27' : secondaryTrackLabel}
             </span>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 {title} — {days[selectedDay]}
                 {settings.schoolName ? ` · ${settings.schoolName}` : ''}
               </h3>
-              <p className="text-[11px] text-slate-500">{subtitle}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {subtitle}
+              </p>
             </div>
           </div>
 
-          <span className="text-xs font-mono-tabular text-slate-500">
+          <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
             {trackClasses.length} kelas · {dayLimit} / {periods.length} slot ({days[selectedDay]})
           </span>
         </div>
@@ -284,7 +359,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                       key={p.id}
                       className={`px-1.5 py-2 text-center font-bold border-r border-white/20 ${
                         effectiveDayKind === 'rehat'
-                          ? 'bg-amber-500 min-w-[54px] w-14'
+                          ? 'bg-amber-500 min-w-[68px] w-[68px]'
                           : effectiveDayKind === 'pembentukan_karakter'
                           ? 'bg-indigo-800 min-w-[78px]'
                           : effectiveDayKind === 'literasi'
@@ -303,7 +378,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                           ? 'REHAT'
                           : `Slot ${p.periodNumber}`}
                       </div>
-                      <div className="text-[9.5px] font-mono-tabular font-normal opacity-90">
+                      <div className="text-[9.5px] font-mono-tabular font-normal opacity-90 whitespace-nowrap">
                         {p.start}-{p.end}
                       </div>
                     </th>
@@ -311,310 +386,365 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                 })}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
-              {trackClasses.map((cls) => (
-                <tr key={cls.id} className="hover:bg-slate-50/40">
-                  <td className="px-2.5 py-1.5 border-r border-slate-200 sticky left-0 bg-white z-10">
-                    <div className="font-bold text-slate-900 text-xs">
-                      {cls.name}
-                    </div>
-                    <div
-                      className={`text-[10px] font-semibold ${
-                        cls.defaultCurriculum === 'KP27'
-                          ? 'text-indigo-700'
-                          : cls.defaultCurriculum === 'KSSR'
-                          ? 'text-emerald-700'
-                          : 'text-blue-700'
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {trackClasses.map((cls) => {
+                const isClassLocked = Boolean(cls.isScheduleLocked);
+                return (
+                  <tr
+                    key={cls.id}
+                    className={
+                      isClassLocked
+                        ? 'bg-amber-50/25 dark:bg-amber-950/20'
+                        : 'hover:bg-slate-50/40 dark:hover:bg-slate-800/30'
+                    }
+                  >
+                    <td
+                      className={`px-2.5 py-1.5 border-r border-slate-200 dark:border-slate-800 sticky left-0 z-10 ${
+                        isClassLocked
+                          ? 'bg-amber-50 dark:bg-amber-950/80'
+                          : 'bg-white dark:bg-slate-900'
                       }`}
                     >
-                      {cls.defaultCurriculum}
-                    </div>
-                  </td>
-
-                  {periods.map((p) => {
-                    if (p.periodIndex >= dayLimit) {
-                      return (
-                        <td
-                          key={p.id}
-                          className="bg-slate-100/90 border-r border-slate-200 text-center text-[10px] font-semibold text-slate-400 select-none"
-                          title={`Slot di luar had (${dayLimit} slot pada ${days[selectedDay]})`}
+                      <div className="font-bold text-slate-900 dark:text-slate-100 text-xs">
+                        {cls.name}
+                      </div>
+                      <div className="flex items-center justify-between gap-1 mt-0.5">
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            cls.defaultCurriculum === 'KP27'
+                              ? 'text-indigo-700 dark:text-indigo-400'
+                              : cls.defaultCurriculum === 'KSSR'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-blue-700 dark:text-blue-400'
+                          }`}
                         >
-                          Pulang Awal
-                        </td>
-                      );
-                    }
-
-                    if (p.kind === 'rehat') {
-                      return (
-                        <td
-                          key={p.id}
-                          className="bg-amber-50/80 border-r border-slate-200 text-center text-[10px] font-bold text-amber-800 select-none"
-                        >
-                          REHAT
-                        </td>
-                      );
-                    }
-
-                    const slot = timetable.find(
-                      (s) =>
-                        s.classId === cls.id &&
-                        s.dayIndex === selectedDay &&
-                        s.periodIndex === p.periodIndex
-                    );
-                    const isClash = slot ? clashSlotIds.has(slot.id) : false;
-                    const isSameRowAsDragged =
-                      draggedSlot && draggedSlot.classId === cls.id;
-                    const isHovered =
-                      hoverTarget &&
-                      hoverTarget.classId === cls.id &&
-                      hoverTarget.dayIndex === selectedDay &&
-                      hoverTarget.periodIndex === p.periodIndex;
-                    const hasHoverClash = isHovered && hoverClashes.length > 0;
-
-                    const subj = slot?.subjectId
-                      ? subjectMap.get(slot.subjectId)
-                      : undefined;
-                    const slotTeachers = slot
-                      ? slot.teacherIds
-                          .map((tid) => teacherMap.get(tid))
-                          .filter((t): t is Teacher => Boolean(t))
-                      : [];
-                    const tCodes = slotTeachers.map(
-                      (t) => t.code || t.name.split(' ')[0]
-                    );
-                    const isPerhimpunan = slot?.slotKind === 'perhimpunan';
-                    const isPk = slot?.slotKind === 'pembentukan_karakter';
-                    const isLit = slot?.slotKind === 'literasi';
-                    const isNum = slot?.slotKind === 'numerasi';
-                    const isKoko = slot?.slotKind === 'kokurikulum';
-                    const isCoTeachCard =
-                      Boolean(slot?.isCoTeaching) && slotTeachers.length >= 2;
-
-                    return (
-                      <td
-                        key={p.id}
-                        onDragOver={(e) => {
-                          if (isSameRowAsDragged) {
-                            e.preventDefault();
-                            setHoverTarget({
-                              classId: cls.id,
-                              dayIndex: selectedDay,
-                              periodIndex: p.periodIndex,
-                            });
+                          {cls.defaultCurriculum}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLockClass(cls.id)}
+                          title={
+                            isClassLocked
+                              ? 'Jadual kelas ini dikunci. Klik untuk buka kunci.'
+                              : 'Kunci seluruh jadual kelas ini supaya tidak berubah apabila dijana semula.'
                           }
-                        }}
-                        onDragLeave={() => {
-                          if (isHovered) setHoverTarget(null);
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          handleDropOnCell(cls.id, selectedDay, p);
-                        }}
-                        className={`p-1 border-r border-slate-200 align-middle transition-colors ${
-                          hasHoverClash
-                            ? 'bg-red-100 ring-2 ring-inset ring-red-500'
-                            : isHovered
-                            ? 'bg-blue-100/70 ring-2 ring-inset ring-blue-500'
-                            : isSameRowAsDragged
-                            ? 'bg-blue-50/30'
-                            : ''
-                        }`}
-                      >
-                        {slot ? (
-                          <div
-                            draggable
-                            onDragStart={() => {
-                              setDraggedSlotId(slot.id);
-                              setDropWarning(null);
-                            }}
-                            onDragEnd={() => {
-                              setDraggedSlotId(null);
-                              setHoverTarget(null);
-                            }}
-                            className={`group relative rounded-md border px-1.5 py-1 cursor-grab active:cursor-grabbing select-none ${
-                              isClash
-                                ? 'bg-red-50 border-red-400 text-red-950 ring-1 ring-red-400'
-                                : isPerhimpunan
-                                ? 'bg-teal-50 border-teal-300 text-teal-950'
-                                : isPk
-                                ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
-                                : isLit
-                                ? 'bg-sky-50 border-sky-300 text-sky-950'
-                                : isNum
-                                ? 'bg-violet-50 border-violet-300 text-violet-950'
-                                : isKoko
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                                : isCoTeachCard
-                                ? 'bg-white border-indigo-300 text-slate-900'
-                                : 'bg-white border-slate-200 hover:border-blue-400'
-                            }`}
+                          className={`no-print inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold border transition-colors ${
+                            isClassLocked
+                              ? 'bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-200'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300'
+                          }`}
+                        >
+                          {isClassLocked ? (
+                            <>
+                              <Lock className="w-2.5 h-2.5" />
+                              Dikunci
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="w-2.5 h-2.5" />
+                              Kunci
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </td>
+
+                    {periods.map((p) => {
+                      if (p.periodIndex >= dayLimit) {
+                        return (
+                          <td
+                            key={p.id}
+                            className="bg-slate-100/90 dark:bg-slate-800/80 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-semibold text-slate-400 select-none"
+                            title={`Slot di luar had (${dayLimit} slot pada ${days[selectedDay]})`}
                           >
-                            <div className="flex items-center justify-end gap-0.5 absolute top-0.5 right-0.5 no-print">
-                              {isClash && (
-                                <AlertTriangle className="w-3 h-3 text-red-600" />
-                              )}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleLockSlot(slot.id);
-                                }}
-                                title={
-                                  slot.locked
-                                    ? 'Slot dikunci (klik untuk buka kunci)'
-                                    : 'Klik untuk kunci slot'
-                                }
-                                className={`p-0.5 rounded ${
-                                  slot.locked
-                                    ? 'text-amber-600'
-                                    : 'opacity-0 group-hover:opacity-100 text-slate-300 hover:text-amber-600'
-                                }`}
-                              >
-                                <Lock className="w-2.5 h-2.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingCell({
-                                    cls,
-                                    period: p,
-                                    existingSlot: slot,
-                                  });
-                                }}
-                                title="Sunting subjek / guru / kunci"
-                                className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-300 hover:text-blue-600 rounded"
-                              >
-                                <GripVertical className="w-2.5 h-2.5" />
-                              </button>
-                            </div>
+                            Pulang Awal
+                          </td>
+                        );
+                      }
 
-                            <div className="flex items-center justify-center gap-1 px-2 pt-0.5">
-                              {subj ? (
-                                <CuteSubjectIcon
-                                  iconKey={subj.iconKey}
-                                  color={isClash ? '#DC2626' : subj.color}
-                                  size={13}
-                                />
-                              ) : null}
-                              <span
-                                className="font-extrabold tracking-tight text-center leading-tight truncate text-sm"
-                                title={
-                                  isPerhimpunan
-                                    ? 'Perhimpunan (PER)'
-                                    : subj?.name || slot.customLabel
-                                }
-                              >
-                                {subj
-                                  ? subj.code || subj.name
+                      if (p.kind === 'rehat') {
+                        return (
+                          <td
+                            key={p.id}
+                            className="bg-amber-50/80 dark:bg-amber-950/40 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300 select-none"
+                          >
+                            REHAT
+                          </td>
+                        );
+                      }
+
+                      const slot = timetable.find(
+                        (s) =>
+                          s.classId === cls.id &&
+                          s.dayIndex === selectedDay &&
+                          s.periodIndex === p.periodIndex
+                      );
+                      const isClash = slot ? clashSlotIds.has(slot.id) : false;
+                      const isSameRowAsDragged =
+                        draggedSlot && draggedSlot.classId === cls.id;
+                      const isHovered =
+                        hoverTarget &&
+                        hoverTarget.classId === cls.id &&
+                        hoverTarget.dayIndex === selectedDay &&
+                        hoverTarget.periodIndex === p.periodIndex;
+                      const hasHoverClash = isHovered && hoverClashes.length > 0;
+
+                      const subj = slot?.subjectId
+                        ? subjectMap.get(slot.subjectId)
+                        : undefined;
+                      const slotTeachers = slot
+                        ? slot.teacherIds
+                            .map((tid) => teacherMap.get(tid))
+                            .filter((t): t is Teacher => Boolean(t))
+                        : [];
+                      const tCodes = slotTeachers.map(
+                        (t) => t.code || t.name.split(' ')[0]
+                      );
+                      const isPerhimpunan = slot?.slotKind === 'perhimpunan';
+                      const isPk = slot?.slotKind === 'pembentukan_karakter';
+                      const isLit = slot?.slotKind === 'literasi';
+                      const isNum = slot?.slotKind === 'numerasi';
+                      const isKoko = slot?.slotKind === 'kokurikulum';
+                      const isCoTeachCard =
+                        Boolean(slot?.isCoTeaching) && slotTeachers.length >= 2;
+
+                      return (
+                        <td
+                          key={p.id}
+                          onDragOver={(e) => {
+                            if (isSameRowAsDragged) {
+                              e.preventDefault();
+                              setHoverTarget({
+                                classId: cls.id,
+                                dayIndex: selectedDay,
+                                periodIndex: p.periodIndex,
+                              });
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (isHovered) setHoverTarget(null);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            handleDropOnCell(cls.id, selectedDay, p);
+                          }}
+                          className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors ${
+                            hasHoverClash
+                              ? 'bg-red-100 dark:bg-red-950/60 ring-2 ring-inset ring-red-500'
+                              : isHovered
+                              ? 'bg-blue-100/70 dark:bg-blue-950/60 ring-2 ring-inset ring-blue-500'
+                              : isSameRowAsDragged
+                              ? 'bg-blue-50/30 dark:bg-blue-950/30'
+                              : ''
+                          }`}
+                        >
+                          {slot ? (
+                            <div
+                              draggable={!isClassLocked}
+                              onDragStart={() => {
+                                if (isClassLocked) return;
+                                setDraggedSlotId(slot.id);
+                                setDropWarning(null);
+                              }}
+                              onDragEnd={() => {
+                                setDraggedSlotId(null);
+                                setHoverTarget(null);
+                              }}
+                              className={`group relative rounded-md border px-1.5 py-1 select-none ${
+                                isClassLocked
+                                  ? 'cursor-default'
+                                  : 'cursor-grab active:cursor-grabbing'
+                              } ${
+                                isClash
+                                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 text-red-950 dark:text-red-100 ring-1 ring-red-400'
                                   : isPerhimpunan
-                                  ? 'PER'
-                                  : slot.customLabel || 'Aktiviti'}
-                              </span>
-                            </div>
+                                  ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-950 dark:text-teal-100'
+                                  : isPk
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-950 dark:text-indigo-100'
+                                  : isLit
+                                  ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-300 dark:border-sky-700 text-sky-950 dark:text-sky-100'
+                                  : isNum
+                                  ? 'bg-violet-50 dark:bg-violet-950/60 border-violet-300 dark:border-violet-700 text-violet-950 dark:text-violet-100'
+                                  : isKoko
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
+                                  : isCoTeachCard
+                                  ? 'bg-white dark:bg-slate-800 border-indigo-300 dark:border-indigo-700 text-slate-900 dark:text-slate-100'
+                                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-blue-400'
+                              }`}
+                            >
+                              {!isClassLocked && (
+                                <div className="flex items-center justify-end gap-0.5 absolute top-0.5 right-0.5 no-print">
+                                  {isClash && (
+                                    <AlertTriangle className="w-3 h-3 text-red-600 dark:text-red-400" />
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onToggleLockSlot(slot.id);
+                                    }}
+                                    title={
+                                      slot.locked
+                                        ? 'Slot dikunci (klik untuk buka kunci)'
+                                        : 'Klik untuk kunci slot'
+                                    }
+                                    className={`p-0.5 rounded ${
+                                      slot.locked
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'opacity-0 group-hover:opacity-100 text-slate-300 hover:text-amber-600'
+                                    }`}
+                                  >
+                                    <Lock className="w-2.5 h-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingCell({
+                                        cls,
+                                        period: p,
+                                        existingSlot: slot,
+                                      });
+                                    }}
+                                    title="Sunting subjek / guru / kunci"
+                                    className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-300 hover:text-blue-600 rounded"
+                                  >
+                                    <GripVertical className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              )}
 
-                            {isPerhimpunan ? null : isCoTeachCard ? (
-                              <div
-                                className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
-                                title={slotTeachers.map((t) => t.name).join(' + ')}
-                              >
-                                <svg
-                                  viewBox="0 0 100 100"
-                                  preserveAspectRatio="none"
-                                  className="absolute inset-0 w-full h-full pointer-events-none"
-                                  aria-hidden="true"
-                                >
-                                  <polygon points="0,0 100,0 0,100" fill="#E0F2FE" />
-                                  <polygon points="100,0 100,100 0,100" fill="#EDE9FE" />
-                                  <line
-                                    x1="0"
-                                    y1="100"
-                                    x2="100"
-                                    y2="0"
-                                    stroke="#6366F1"
-                                    strokeWidth="1.8"
-                                    vectorEffect="non-scaling-stroke"
+                              <div className="flex items-center justify-center gap-1 px-2 pt-0.5">
+                                {subj ? (
+                                  <CuteSubjectIcon
+                                    iconKey={subj.iconKey}
+                                    color={isClash ? '#DC2626' : subj.color}
+                                    size={13}
                                   />
-                                </svg>
-                                <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
-                                  <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor:
-                                          slotTeachers[0].avatarColor,
-                                      }}
+                                ) : null}
+                                <span
+                                  className="font-extrabold tracking-tight text-center leading-tight truncate text-sm"
+                                  title={
+                                    isPerhimpunan
+                                      ? 'Perhimpunan (PER)'
+                                      : subj?.name || slot.customLabel
+                                  }
+                                >
+                                  {subj
+                                    ? subj.code || subj.name
+                                    : isPerhimpunan
+                                    ? 'PER'
+                                    : slot.customLabel || 'Aktiviti'}
+                                </span>
+                              </div>
+
+                              {isPerhimpunan ? null : isCoTeachCard ? (
+                                <div
+                                  className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
+                                  title={slotTeachers.map((t) => t.name).join(' + ')}
+                                >
+                                  <svg
+                                    viewBox="0 0 100 100"
+                                    preserveAspectRatio="none"
+                                    className="absolute inset-0 w-full h-full pointer-events-none"
+                                    aria-hidden="true"
+                                  >
+                                    <polygon points="0,0 100,0 0,100" fill="#E0F2FE" />
+                                    <polygon points="100,0 100,100 0,100" fill="#EDE9FE" />
+                                    <line
+                                      x1="0"
+                                      y1="100"
+                                      x2="100"
+                                      y2="0"
+                                      stroke="#6366F1"
+                                      strokeWidth="1.8"
+                                      vectorEffect="non-scaling-stroke"
                                     />
-                                    <span className="truncate font-mono-tabular">
-                                      {slotTeachers[0].code ||
-                                        slotTeachers[0].name.split(' ')[0]}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
-                                    <span className="truncate font-mono-tabular">
-                                      {slotTeachers
-                                        .slice(1)
-                                        .map(
-                                          (t) =>
-                                            t.code || t.name.split(' ')[0]
-                                        )
-                                        .join('/')}
-                                    </span>
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor:
-                                          slotTeachers[1].avatarColor,
-                                      }}
-                                    />
+                                  </svg>
+                                  <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
+                                    <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{
+                                          backgroundColor:
+                                            slotTeachers[0].avatarColor,
+                                        }}
+                                      />
+                                      <span className="truncate font-mono-tabular">
+                                        {slotTeachers[0].code ||
+                                          slotTeachers[0].name.split(' ')[0]}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
+                                      <span className="truncate font-mono-tabular">
+                                        {slotTeachers
+                                          .slice(1)
+                                          .map(
+                                            (t) =>
+                                              t.code || t.name.split(' ')[0]
+                                          )
+                                          .join('/')}
+                                      </span>
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{
+                                          backgroundColor:
+                                            slotTeachers[1].avatarColor,
+                                        }}
+                                      />
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            ) : (
-                              <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-600 text-center">
-                                <span className="font-mono-tabular font-semibold truncate">
-                                  {tCodes.length > 0 ? (
-                                    tCodes.join('/')
-                                  ) : (
-                                    <span className="text-amber-700 font-semibold">
-                                      Belum tag
-                                    </span>
+                              ) : isKoko && tCodes.length === 0 ? null : (
+                                <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-600 dark:text-slate-300 text-center">
+                                  <span className="font-mono-tabular font-semibold truncate">
+                                    {tCodes.length > 0 ? (
+                                      tCodes.join('/')
+                                    ) : (
+                                      <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                        Belum tag
+                                      </span>
+                                    )}
+                                  </span>
+                                  {slot.isCoTeaching && (
+                                    <Users
+                                      className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 shrink-0"
+                                      aria-label="Co-Teaching"
+                                    />
                                   )}
-                                </span>
-                                {slot.isCoTeaching && (
-                                  <Users
-                                    className="w-2.5 h-2.5 text-indigo-600 shrink-0"
-                                    aria-label="Co-Teaching"
-                                  />
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditingCell({
-                                cls,
-                                period: p,
-                                existingSlot: null,
-                              })
-                            }
-                            className="w-full h-9 rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/40 flex items-center justify-center text-[10px] text-slate-300 hover:text-blue-600 transition-colors"
-                            title="Klik untuk kunci subjek atau perhimpunan pada slot ini"
-                          >
-                            {isSameRowAsDragged ? (
-                              'Lepas'
-                            ) : (
-                              <Plus className="w-3 h-3 opacity-60 no-print" />
-                            )}
-                          </button>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+                                </div>
+                              )}
+                            </div>
+                          ) : isClassLocked ? (
+                            <div className="w-full h-9 flex items-center justify-center text-[10px] text-slate-300 dark:text-slate-600">
+                              —
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCell({
+                                  cls,
+                                  period: p,
+                                  existingSlot: null,
+                                })
+                              }
+                              className="w-full h-9 rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 flex items-center justify-center text-[10px] text-slate-300 hover:text-blue-600 transition-colors"
+                              title="Klik untuk kunci subjek atau perhimpunan pada slot ini"
+                            >
+                              {isSameRowAsDragged ? (
+                                'Lepas'
+                              ) : (
+                                <Plus className="w-3 h-3 opacity-60 no-print" />
+                              )}
+                            </button>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -622,18 +752,35 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
     );
   };
 
+  const trackFilterButtons: { id: 'ALL' | ScheduleTrack; label: string }[] =
+    settings.schoolLevel === 'menengah' && kp27Classes.length === 0
+      ? [
+          { id: 'ALL', label: 'Semua Jadual Induk' },
+          { id: 'KSSR_KSSM', label: `KSSM (${kssrClasses.length})` },
+        ]
+      : [
+          { id: 'ALL', label: 'Semua Jadual Induk' },
+          { id: 'KP27', label: `KP27 (${kp27Classes.length})` },
+          {
+            id: 'KSSR_KSSM',
+            label: `${secondaryTrackLabel} (${kssrClasses.length})`,
+          },
+        ];
+
   return (
     <div className="space-y-5">
       {/* Header & Actions */}
-      <div className="no-print flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="no-print flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <CutePanelIcon kind="jadual-induk" active />
           <div>
-            <h2 className="text-xl font-bold text-slate-900">
-              Jadual Induk (KP27 & KSSR/KSSM Terasing)
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+              {settings.schoolLevel === 'rendah'
+                ? 'Jadual Induk (KP27 & KSSR Terasing)'
+                : 'Jadual Induk (Aliran KSSM)'}
             </h2>
-            <p className="text-sm text-slate-500">
-              Jadual Induk mengasingkan kelas aliran KP27 dan KSSR/KSSM secara automatik. Seret & lepas slot atau klik ikon kunci untuk mengunci subjek/perhimpunan.
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Seret & lepas slot atau klik ikon kunci untuk mengunci kelas atau slot tertentu.
             </p>
           </div>
         </div>
@@ -642,77 +789,48 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
           {canUndo && (
             <button
               type="button"
-              onClick={() => {
-                onUndoLastMove();
-                setDropWarning(null);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+              onClick={requestUndoWithConfirm}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Undur Gerakan
             </button>
           )}
-          {!confirmResetSchedule ? (
-            <button
-              type="button"
-              disabled={timetable.length === 0}
-              onClick={() => setConfirmResetSchedule(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-40 whitespace-nowrap"
-              title="Kosongkan semua slot janaan jadual (data guru, kelas, subjek & pemetaan dikekalkan)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Reset Janaan
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-red-50 border border-red-300 rounded-lg">
-              <span className="text-xs font-semibold text-red-800">
-                Reset jadual?
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetTimetable();
-                  setConfirmResetSchedule(false);
-                  setDropWarning(null);
-                }}
-                className="px-2 py-0.5 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700"
-              >
-                Ya, Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmResetSchedule(false)}
-                className="px-2 py-0.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                Batal
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            disabled={timetable.length === 0}
+            onClick={requestResetWithConfirm}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 disabled:opacity-40 whitespace-nowrap"
+            title="Kosongkan slot janaan jadual bagi kelas yang tidak dikunci"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Reset Janaan
+          </button>
           <button
             type="button"
             disabled={timetable.length === 0}
             onClick={onExportPDF}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
-            <FileText className="w-3.5 h-3.5 text-red-600" />
+            <FileText className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
             Eksport PDF
           </button>
           <button
             type="button"
             disabled={timetable.length === 0}
             onClick={onExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             Eksport Excel
           </button>
           <button
             type="button"
             disabled={timetable.length === 0}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5 text-slate-600" />
+            <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
             Cetak
           </button>
         </div>
@@ -722,21 +840,21 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       {(clashes.length > 0 || dropWarning) && (
         <div
           role="alert"
-          className="bg-red-50 border border-red-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
+          className="bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
         >
           <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <h3 className="text-sm font-bold text-red-900">
+              <h3 className="text-sm font-bold text-red-900 dark:text-red-200">
                 Amaran Pertembungan Masa Guru ({clashes.length} slot terlibat)
               </h3>
               {dropWarning && (
-                <p className="text-xs font-semibold text-red-800">
+                <p className="text-xs font-semibold text-red-800 dark:text-red-300">
                   {dropWarning}
                 </p>
               )}
               {clashes.length > 0 && (
-                <ul className="text-xs text-red-800 space-y-0.5 list-disc list-inside">
+                <ul className="text-xs text-red-800 dark:text-red-300 space-y-0.5 list-disc list-inside">
                   {Array.from(new Set(clashes.map((c) => c.message)))
                     .slice(0, 5)
                     .map((msg, i) => (
@@ -749,11 +867,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
           {canUndo && (
             <button
               type="button"
-              onClick={() => {
-                onUndoLastMove();
-                setDropWarning(null);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-300 rounded-lg hover:bg-red-100 shrink-0 whitespace-nowrap"
+              onClick={requestUndoWithConfirm}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 dark:text-red-200 bg-white dark:bg-slate-900 border border-red-300 dark:border-red-700 rounded-lg hover:bg-red-100 shrink-0 whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Undur ke Susunan Asal
@@ -764,8 +879,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
 
       {/* Drag Hover Live Clash Preview */}
       {hoverClashes.length > 0 && (
-        <div className="no-print bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-900">
-          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+        <div className="no-print bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
             Perhatian jika dilepaskan di sini: {hoverClashes[0].message}
           </span>
@@ -774,11 +889,11 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
 
       {/* Generation Summary */}
       {lastReport && timetable.length > 0 && (
-        <div className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <Sparkles className="w-4 h-4 text-blue-600" />
-              <span className="font-semibold text-slate-900">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
                 Ringkasan Janaan Pintar:
               </span>
               <span className="font-mono-tabular">
@@ -787,24 +902,28 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
               {lastReport.lockedPreservedCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-amber-700 font-semibold">
+                  <span className="font-mono-tabular text-amber-700 dark:text-amber-400 font-semibold">
                     {lastReport.lockedPreservedCount} slot terkunci dikekalkan
                   </span>
                 </>
               )}
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-indigo-700">
-                KP27 ({kp27Classes.length} kelas)
-              </span>
-              <span aria-hidden="true">/</span>
-              <span className="font-semibold text-blue-700">
-                KSSR & KSSM ({kssrClasses.length} kelas)
+              {(settings.schoolLevel === 'rendah' || kp27Classes.length > 0) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-indigo-700 dark:text-indigo-400">
+                    KP27 ({kp27Classes.length} kelas)
+                  </span>
+                  <span aria-hidden="true">/</span>
+                </>
+              )}
+              <span className="font-semibold text-blue-700 dark:text-blue-400">
+                {secondaryTrackLabel} ({kssrClasses.length} kelas)
               </span>
             </div>
           </div>
 
           {lastReport.unplacedItems.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900">
+            <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg p-3 text-xs text-amber-900 dark:text-amber-200">
               <p className="font-semibold mb-1">
                 Waktu tidak dapat dimuatkan tanpa pertembungan ({lastReport.unplacedItems.length} item):
               </p>
@@ -824,16 +943,16 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
         </div>
       )}
 
-      {/* Empty State when no classes at all */}
+      {/* Empty State */}
       {classes.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
+          <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-3">
             <CutePanelIcon kind="jadual-induk" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
             Tiada kelas berdaftar lagi
           </h3>
-          <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
             Daftarkan Guru, Kelas, Subjek dan Pemetaan Jadual dahulu, kemudian klik{' '}
             <strong>Jana Jadual Automatik</strong>.
           </p>
@@ -849,8 +968,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       ) : (
         <>
           {/* Day Tabs & Track Filter */}
-          <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
               {days.map((dayName, dIdx) => {
                 const dayClashCount = clashes.filter(
                   (c) => c.dayIndex === dIdx
@@ -862,38 +981,29 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                     onClick={() => setSelectedDay(dIdx)}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       selectedDay === dIdx
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     <span>{dayName}</span>
                     {dayClashCount > 0 && (
-                      <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
                     )}
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(
-                [
-                  { id: 'ALL', label: 'Semua Jadual Induk' },
-                  { id: 'KP27', label: `KP27 (${kp27Classes.length})` },
-                  {
-                    id: 'KSSR_KSSM',
-                    label: `KSSR / KSSM (${kssrClasses.length})`,
-                  },
-                ] as { id: 'ALL' | ScheduleTrack; label: string }[]
-              ).map((t) => (
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {trackFilterButtons.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTrackFilter(t.id)}
                   className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     trackFilter === t.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {t.label}
@@ -903,7 +1013,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
           </div>
 
           {timetable.length === 0 && (
-            <div className="no-print bg-blue-50 border border-blue-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-900">
+            <div className="no-print bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-900 dark:text-blue-200">
               <span>
                 Anda boleh klik mana-mana kotak kosong (+) di bawah untuk <strong>kunci awal subjek atau perhimpunan</strong> sebelum menekan butang <strong>Jana Jadual Automatik</strong>.
               </span>
@@ -918,7 +1028,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
             </div>
           )}
 
-          {/* TWO SEPARATED MASTER TIMETABLE TABLES: KP27 vs KSSR/KSSM */}
+          {/* SEPARATED MASTER TIMETABLE TABLES */}
           <div className="space-y-6">
             {(trackFilter === 'ALL' || trackFilter === 'KP27') &&
               renderTrackTable(
@@ -933,8 +1043,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
             {(trackFilter === 'ALL' || trackFilter === 'KSSR_KSSM') &&
               renderTrackTable(
                 'KSSR_KSSM',
-                'Jadual Induk Aliran KSSR / KSSM',
-                'Menggunakan susunan waktu standard KSSR / KSSM',
+                `Jadual Induk Aliran ${secondaryTrackLabel}`,
+                `Menggunakan susunan waktu standard ${secondaryTrackLabel}`,
                 'bg-blue-700',
                 kssrClasses,
                 kssrPeriods
@@ -961,6 +1071,11 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
           onClose={() => setEditingCell(null)}
         />
       )}
+
+      <ConfirmPromptModal
+        prompt={promptModal}
+        onClose={() => setPromptModal(null)}
+      />
     </div>
   );
 };

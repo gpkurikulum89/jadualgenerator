@@ -41,14 +41,21 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   onClearSlot,
   onClose,
 }) => {
+  const classTrack: 'KP27' | 'KSSR_KSSM' =
+    cls.defaultCurriculum === 'KP27' ? 'KP27' : 'KSSR_KSSM';
   const validSubjects = subjects.filter((s) => s.name.trim() !== '');
+  const trackMatchingSubjects = validSubjects.filter(
+    (s) => !s.curriculumTag || s.curriculumTag === classTrack
+  );
+  const selectableSubjects =
+    trackMatchingSubjects.length > 0 ? trackMatchingSubjects : validSubjects;
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
 
   const [slotKind, setSlotKind] = useState<SlotKind>(
     existingSlot?.slotKind ?? 'pdp'
   );
   const [subjectId, setSubjectId] = useState<string>(
-    existingSlot?.subjectId || validSubjects[0]?.id || ''
+    existingSlot?.subjectId || selectableSubjects[0]?.id || ''
   );
   const [teacher1, setTeacher1] = useState<string>(
     existingSlot?.teacherIds[0] ?? ''
@@ -146,20 +153,20 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div className="glass-card bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Sunting & Kunci Slot — {cls.name}
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5 font-mono-tabular">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono-tabular">
               {dayName} · Slot {periodNumber} ({timeLabel}) · {cls.defaultCurriculum}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+            className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
           >
             <X className="w-4 h-4" />
           </button>
@@ -317,7 +324,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                         slotKind === 'numerasi') && (
                         <option value="">-- Tiada / Guna Label Sahaja --</option>
                       )}
-                      {validSubjects.map((s) => (
+                      {selectableSubjects.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name} ({s.code})
                         </option>
@@ -411,7 +418,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           )}
         </div>
 
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
           {existingSlot ? (
             <button
               type="button"
@@ -419,7 +426,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onClearSlot(existingSlot.id);
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Kosongkan Slot
@@ -432,7 +439,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               Batal
             </button>

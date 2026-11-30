@@ -86,28 +86,28 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <CutePanelIcon kind="guru" active />
           <div>
-            <h2 className="text-xl font-bold text-slate-900">Daftar Guru</h2>
-            <p className="text-sm text-slate-500">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">Daftar Guru</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
               Daftarkan guru beserta kod ringkas dan had masa mengajar seminggu.
             </p>
           </div>
         </div>
-        <div className="text-xs font-mono-tabular text-slate-600">
-          Jumlah Guru Berdaftar: <strong className="text-slate-900">{teachers.length}</strong>
+        <div className="text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
+          Jumlah Guru Berdaftar: <strong className="text-slate-900 dark:text-white">{teachers.length}</strong>
         </div>
       </div>
 
       {/* Add Teacher Form */}
       <form
         onSubmit={handleSubmit}
-        className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
       >
         <div className="md:col-span-5">
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Nama Penuh Guru
           </label>
           <input
@@ -116,12 +116,12 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Contoh: Naimah bt Ali"
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Kod Guru
           </label>
           <input
@@ -130,12 +130,12 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             placeholder="Auto / NBA"
-            className="w-full px-3 py-2 text-sm font-mono-tabular uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="w-full px-3 py-2 text-sm font-mono-tabular uppercase border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Had Masa / Minggu
           </label>
           <input
@@ -174,8 +174,8 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
       </form>
 
       {/* Search + Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="relative flex-1 max-w-xs">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -183,27 +183,27 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau kod guru..."
-              className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
         </div>
 
         {teachers.length === 0 ? (
           <div className="p-10 text-center">
-            <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
+            <div className="mx-auto w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-3">
               <CutePanelIcon kind="guru" />
             </div>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Tiada guru didaftarkan lagi
             </h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
               Masukkan nama guru pada borang di atas untuk mula membina senarai guru sekolah anda.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 <tr>
                   <th className="px-4 py-3">Guru</th>
                   <th className="px-4 py-3">Kod</th>
@@ -212,14 +212,14 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
                   <th className="px-4 py-3 text-right">Tindakan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {filtered.map((t) => {
                   const isEditing = editingId === t.id && editDraft;
                   const assigned = getAssignedPeriods(t.id);
                   const overLimit = assigned > t.maxPeriodsPerWeek;
 
                   return (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
+                    <tr key={t.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3">
                         {isEditing ? (
                           <input
@@ -238,7 +238,7 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
                             >
                               {t.code.slice(0, 2)}
                             </span>
-                            <span className="font-medium text-slate-900">{t.name}</span>
+                            <span className="font-medium text-slate-900 dark:text-slate-100">{t.name}</span>
                           </div>
                         )}
                       </td>
@@ -257,15 +257,15 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
                             className="w-20 px-2 py-1 text-xs uppercase border border-blue-400 rounded focus:outline-none"
                           />
                         ) : (
-                          <span className="font-semibold text-slate-700">{t.code}</span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">{t.code}</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono-tabular">
                         <span
                           className={
                             overLimit
-                              ? 'text-red-600 font-semibold'
-                              : 'text-slate-700 font-medium'
+                              ? 'text-red-600 dark:text-red-400 font-semibold'
+                              : 'text-slate-700 dark:text-slate-300 font-medium'
                           }
                         >
                           {assigned} waktu
@@ -290,7 +290,7 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
                             className="w-20 px-2 py-1 text-right text-xs border border-blue-400 rounded focus:outline-none"
                           />
                         ) : (
-                          <span className="text-slate-600">{t.maxPeriodsPerWeek} waktu</span>
+                          <span className="text-slate-600 dark:text-slate-400">{t.maxPeriodsPerWeek} waktu</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">

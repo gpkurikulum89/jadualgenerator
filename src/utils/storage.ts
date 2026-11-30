@@ -19,6 +19,10 @@ export const DEFAULT_SETTINGS: SchoolSettings = {
   kssrKssmSlots: buildDefaultKssrKssmSlots(30, 10, 5, 20),
   kp27MaxSlotsByDay: {},
   kssrKssmMaxSlotsByDay: {},
+  schoolLogoDataUrl: '',
+  effectiveDate: '',
+  schoolYear: String(new Date().getFullYear()),
+  themeMode: 'light',
 };
 
 export function createEmptyState(): AppState {
