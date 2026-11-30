@@ -140,6 +140,12 @@ export interface SubjectMapping {
   /** 'co_teaching' = teachers enter together; 'agihan' = split/rotated across different slots/days */
   multiTeacherMode?: 'co_teaching' | 'agihan';
   preferDoublePeriod: boolean;
+  /** Preferred consecutive block length (1, 2, or 3 periods) */
+  preferredBlockSize?: 1 | 2 | 3;
+  /** Merge two subjects simultaneously in the same slot (e.g. PI / PM or BA / BIban) */
+  isMergedSubject?: boolean;
+  mergedSubjectId?: string;
+  mergedTeacherAssignments?: TeacherAssignment[];
 }
 
 export interface TimetableSlot {
@@ -149,7 +155,10 @@ export interface TimetableSlot {
   periodIndex: number; // 0-based index into track's DailySlotTemplate[]
   mappingId: string;
   subjectId: string; // empty string if perhimpunan / pembentukan_karakter without subject
-  teacherIds: string[]; // empty [] if locked perhimpunan without teacher
+  teacherIds: string[]; // all teachers in slot (primary + merged)
+  primaryTeacherIds?: string[]; // teachers for primary subjectId when merged
+  mergedSubjectId?: string; // second subject when slot represents merged subjects
+  mergedTeacherIds?: string[]; // teachers for mergedSubjectId
   curriculum: CurriculumType;
   isCoTeaching: boolean;
   locked?: boolean;

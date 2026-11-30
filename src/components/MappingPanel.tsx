@@ -11,6 +11,7 @@ import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
 import {
   getEffectiveMultiTeacherMode,
   getMappingTotalClassPeriods,
+  getMergedParentByClassAndSubject,
   isSpecialRotatingSubject,
 } from '../utils/scheduler';
 import {
@@ -123,6 +124,7 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
         },
       ],
       preferDoublePeriod: targetCurriculum === 'KP27',
+      preferredBlockSize: targetCurriculum === 'KP27' ? 2 : 1,
     });
   };
 
@@ -139,6 +141,8 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
     setCopyCurriculumFilter(schoolLevel === 'menengah' ? 'KSSM' : 'ALL');
     setShowCopyModal(true);
   };
+
+  const mergedParentMap = getMergedParentByClassAndSubject(mappings);
 
   const filteredMappings = mappings.filter((m) => {
     if (filterClassId !== 'ALL' && m.classId !== filterClassId) return false;
@@ -199,6 +203,67 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
       i === index ? { ...ta, periodsPerWeek: safePeriods } : ta
     );
     onUpdateMapping({ ...mapping, teacherAssignments: next });
+  };
+
+  const handleAddMergedTeacher = (mapping: SubjectMapping) => {
+    const current = mapping.mergedTeacherAssignments ?? [];
+    const usedIds = new Set([
+      ...mapping.teacherAssignments.map((t) => t.teacherId),
+      ...current.map((t) => t.teacherId),
+    ]);
+    const nextTeacher = teachers.find((t) => !usedIds.has(t.id)) ?? teachers[0];
+    if (!nextTeacher) return;
+    const basePeriods =
+      current[0]?.periodsPerWeek ??
+      mapping.teacherAssignments[0]?.periodsPerWeek ??
+      3;
+    onUpdateMapping({
+      ...mapping,
+      mergedTeacherAssignments: [
+        ...current,
+        { teacherId: nextTeacher.id, periodsPerWeek: basePeriods },
+      ],
+    });
+  };
+
+  const handleRemoveMergedTeacher = (mapping: SubjectMapping, index: number) => {
+    const current = mapping.mergedTeacherAssignments ?? [];
+    if (current.length <= 1) return;
+    onUpdateMapping({
+      ...mapping,
+      mergedTeacherAssignments: current.filter((_, i) => i !== index),
+    });
+  };
+
+  const handleMergedTeacherChange = (
+    mapping: SubjectMapping,
+    index: number,
+    teacherId: string
+  ) => {
+    const current = mapping.mergedTeacherAssignments ?? [];
+    onUpdateMapping({
+      ...mapping,
+      mergedTeacherAssignments: current.map((ta, i) =>
+        i === index ? { ...ta, teacherId } : ta
+      ),
+    });
+  };
+
+  const handleMergedPeriodsChange = (
+    mapping: SubjectMapping,
+    index: number,
+    periods: number
+  ) => {
+    const safePeriods = Number.isFinite(periods)
+      ? Math.max(0.5, Math.min(40, Math.round(periods * 2) / 2))
+      : 0.5;
+    const current = mapping.mergedTeacherAssignments ?? [];
+    onUpdateMapping({
+      ...mapping,
+      mergedTeacherAssignments: current.map((ta, i) =>
+        i === index ? { ...ta, periodsPerWeek: safePeriods } : ta
+      ),
+    });
   };
 
   const availableCopyTargets = classes.filter((c) => {
@@ -369,12 +434,22 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {filteredMappings.map((m) => {
                   const subj = subjectMap.get(m.subjectId);
+                  const isMerged = Boolean(m.isMergedSubject);
+                  const mergedSubj = m.mergedSubjectId
+                    ? subjectMap.get(m.mergedSubjectId)
+                    : undefined;
+                  const blockSize: 1 | 2 | 3 =
+                    m.preferredBlockSize ?? (m.preferDoublePeriod ? 2 : 1);
                   const hasMultipleTeachers = m.teacherAssignments.length >= 2;
                   const effectiveMode = getEffectiveMultiTeacherMode(m, subj);
                   const isCoTeaching =
-                    hasMultipleTeachers && effectiveMode === 'co_teaching';
+                    !isMerged &&
+                    hasMultipleTeachers &&
+                    effectiveMode === 'co_teaching';
                   const isAgihan =
-                    hasMultipleTeachers && effectiveMode === 'agihan';
+                    !isMerged &&
+                    hasMultipleTeachers &&
+                    effectiveMode === 'agihan';
                   const totalPeriods = getMappingTotalClassPeriods(m, subj);
 
                   const taggedSubjects = validSubjects.filter((s) =>
@@ -389,11 +464,26 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                     ? [subj, ...taggedSubjects]
                     : taggedSubjects;
 
+                  const mergeCandidateSubjects = validSubjects.filter(
+                    (s) => s.id !== m.subjectId
+                  );
+                  const mergeOptions =
+                    mergeCandidateSubjects.length > 0
+                      ? mergeCandidateSubjects
+                      : validSubjects;
+                  const mergedAssignments = m.mergedTeacherAssignments ?? [];
+                  const consumedByParent = !isMerged
+                    ? mergedParentMap.get(`${m.classId}__${m.subjectId}`)
+                    : undefined;
+                  const consumedParentSubj = consumedByParent
+                    ? subjectMap.get(consumedByParent.subjectId)
+                    : undefined;
+
                   return (
                     <tr
                       key={m.id}
                       className={`align-top transition-colors ${
-                        isCoTeaching
+                        isCoTeaching || isMerged
                           ? 'co-teaching-slash-row'
                           : isAgihan
                           ? 'bg-teal-50/35 dark:bg-teal-950/25 hover:bg-teal-50/60 dark:hover:bg-teal-950/40'
@@ -403,52 +493,68 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                       {/* COLUMN 1: TAGGING SUBJEK */}
                       <td className="px-4 py-3.5 border-r border-slate-200 dark:border-slate-800">
                         <div className="space-y-2.5">
-                          <div className="flex items-center gap-2">
-                            {subj && (
-                              <CuteSubjectIcon
-                                iconKey={subj.iconKey}
-                                color={subj.color}
-                                size={22}
-                              />
+                          <div>
+                            {isMerged && (
+                              <span className="block text-[10px] font-bold text-sky-800 dark:text-sky-300 mb-1">
+                                Subjek 1 (Atas Kiri)
+                              </span>
                             )}
-                            <select
-                              value={m.subjectId}
-                              onChange={(e) => {
-                                const nextSubj = subjectMap.get(e.target.value);
-                                onUpdateMapping({
-                                  ...m,
-                                  subjectId: e.target.value,
-                                  multiTeacherMode:
-                                    m.teacherAssignments.length >= 2 &&
-                                    isSpecialRotatingSubject(nextSubj)
-                                      ? 'agihan'
-                                      : m.multiTeacherMode,
-                                });
-                              }}
-                              className="flex-1 min-w-0 px-3 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                            >
-                              {subjectOptions.map((s) => {
-                                const matches = subjectMatchesCurriculum(
-                                  s,
-                                  m.curriculum
-                                );
-                                const tagBadge =
-                                  s.curriculumTag === 'KP27'
-                                    ? 'KP27'
-                                    : s.curriculumTag === 'KSSR_KSSM'
-                                    ? schoolLevel === 'rendah'
-                                      ? 'KSSR'
-                                      : 'KSSM'
-                                    : '';
-                                return (
-                                  <option key={s.id} value={s.id}>
-                                    {!matches ? '[Lain Aliran] ' : ''}
-                                    {s.name} {s.code ? `(${s.code})` : ''}
-                                    {tagBadge ? ` · ${tagBadge}` : ''}
-                                  </option>
-                                );
-                              })}
-                            </select>
+                            <div className="flex items-center gap-2">
+                              {subj && (
+                                <CuteSubjectIcon
+                                  iconKey={subj.iconKey}
+                                  color={subj.color}
+                                  size={22}
+                                />
+                              )}
+                              <select
+                                value={m.subjectId}
+                                onChange={(e) => {
+                                  const nextSubj = subjectMap.get(
+                                    e.target.value
+                                  );
+                                  const fallbackMerge =
+                                    m.mergedSubjectId === e.target.value
+                                      ? validSubjects.find(
+                                          (s) => s.id !== e.target.value
+                                        )?.id ?? ''
+                                      : m.mergedSubjectId;
+                                  onUpdateMapping({
+                                    ...m,
+                                    subjectId: e.target.value,
+                                    mergedSubjectId: fallbackMerge,
+                                    multiTeacherMode:
+                                      m.teacherAssignments.length >= 2 &&
+                                      isSpecialRotatingSubject(nextSubj)
+                                        ? 'agihan'
+                                        : m.multiTeacherMode,
+                                  });
+                                }}
+                                className="flex-1 min-w-0 px-3 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              >
+                                {subjectOptions.map((s) => {
+                                  const matches = subjectMatchesCurriculum(
+                                    s,
+                                    m.curriculum
+                                  );
+                                  const tagBadge =
+                                    s.curriculumTag === 'KP27'
+                                      ? 'KP27'
+                                      : s.curriculumTag === 'KSSR_KSSM'
+                                      ? schoolLevel === 'rendah'
+                                        ? 'KSSR'
+                                        : 'KSSM'
+                                      : '';
+                                  return (
+                                    <option key={s.id} value={s.id}>
+                                      {!matches ? '[Lain Aliran] ' : ''}
+                                      {s.name} {s.code ? `(${s.code})` : ''}
+                                      {tagBadge ? ` · ${tagBadge}` : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -458,129 +564,257 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                 {m.curriculum}
                               </strong>
                             </span>
-                            {subj && !subjectMatchesCurriculum(subj, m.curriculum) && (
-                              <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                                Tidak sepadan tagging
-                              </span>
-                            )}
+                            {subj &&
+                              !subjectMatchesCurriculum(subj, m.curriculum) && (
+                                <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                  Tidak sepadan tagging
+                                </span>
+                              )}
                           </div>
 
-                          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={m.preferDoublePeriod}
-                              onChange={(e) =>
-                                onUpdateMapping({
-                                  ...m,
-                                  preferDoublePeriod: e.target.checked,
-                                })
-                              }
-                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                            />
-                            <span>Utamakan blok 2 masa berturutan</span>
-                          </label>
+                          {/* Merge Subjek Checkbox & Picker */}
+                          {consumedByParent ? (
+                            <div className="p-2 rounded-lg bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] leading-snug text-indigo-900 dark:text-indigo-200">
+                              Digabungkan (Merge) bersama{' '}
+                              <strong>
+                                {consumedParentSubj?.name ||
+                                  consumedParentSubj?.code ||
+                                  'subjek lain'}
+                              </strong>
+                              . Guru & masa mengikut slot merge (tidak dijana
+                              sebagai slot individu berasingan).
+                            </div>
+                          ) : (
+                            <div className="space-y-2 pt-0.5">
+                              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={isMerged}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  if (checked) {
+                                    const otherSubj =
+                                      mergeOptions.find(
+                                        (s) => s.id !== m.subjectId
+                                      ) ?? mergeOptions[0];
+                                    const targetMergedId =
+                                      m.mergedSubjectId &&
+                                      m.mergedSubjectId !== m.subjectId
+                                        ? m.mergedSubjectId
+                                        : otherSubj?.id ?? '';
+                                    const existingOther = mappings.find(
+                                      (x) =>
+                                        x.id !== m.id &&
+                                        x.classId === m.classId &&
+                                        x.subjectId === targetMergedId &&
+                                        x.teacherAssignments.some(
+                                          (ta) =>
+                                            ta.teacherId && ta.periodsPerWeek > 0
+                                        )
+                                    );
+                                    const basePeriods =
+                                      m.teacherAssignments[0]?.periodsPerWeek ??
+                                      3;
+                                    const nextMergedTeacher =
+                                      teachers.find(
+                                        (t) =>
+                                          !m.teacherAssignments.some(
+                                            (ta) => ta.teacherId === t.id
+                                          )
+                                      ) ?? teachers[0];
+                                    onUpdateMapping({
+                                      ...m,
+                                      isMergedSubject: true,
+                                      mergedSubjectId: targetMergedId,
+                                      mergedTeacherAssignments:
+                                        mergedAssignments.length > 0
+                                          ? mergedAssignments
+                                          : existingOther
+                                          ? existingOther.teacherAssignments.map(
+                                              (ta) => ({ ...ta })
+                                            )
+                                          : nextMergedTeacher
+                                          ? [
+                                              {
+                                                teacherId: nextMergedTeacher.id,
+                                                periodsPerWeek: basePeriods,
+                                              },
+                                            ]
+                                          : [],
+                                    });
+                                  } else {
+                                    onUpdateMapping({
+                                      ...m,
+                                      isMergedSubject: false,
+                                    });
+                                  }
+                                }}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                              />
+                              <span>Merge dengan subjek lain</span>
+                            </label>
+
+                            {isMerged && (
+                              <div className="p-2.5 rounded-lg bg-white/85 dark:bg-slate-900/85 border border-indigo-200 dark:border-indigo-800 space-y-1.5">
+                                <span className="block text-[10px] font-bold text-indigo-800 dark:text-indigo-300">
+                                  Subjek 2 (Merge · Bawah Kanan)
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {mergedSubj && (
+                                    <CuteSubjectIcon
+                                      iconKey={mergedSubj.iconKey}
+                                      color={mergedSubj.color}
+                                      size={20}
+                                    />
+                                  )}
+                                  <select
+                                    value={m.mergedSubjectId ?? ''}
+                                    onChange={(e) => {
+                                      const nextSubjId = e.target.value;
+                                      const existingOther = mappings.find(
+                                        (x) =>
+                                          x.id !== m.id &&
+                                          x.classId === m.classId &&
+                                          x.subjectId === nextSubjId &&
+                                          x.teacherAssignments.some(
+                                            (ta) =>
+                                              ta.teacherId &&
+                                              ta.periodsPerWeek > 0
+                                          )
+                                      );
+                                      onUpdateMapping({
+                                        ...m,
+                                        mergedSubjectId: nextSubjId,
+                                        ...(existingOther
+                                          ? {
+                                              mergedTeacherAssignments:
+                                                existingOther.teacherAssignments.map(
+                                                  (ta) => ({ ...ta })
+                                                ),
+                                            }
+                                          : {}),
+                                      });
+                                    }}
+                                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-indigo-300 dark:border-indigo-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                                  >
+                                    {mergeOptions.map((s) => {
+                                      const tagBadge =
+                                        s.curriculumTag === 'KP27'
+                                          ? 'KP27'
+                                          : s.curriculumTag === 'KSSR_KSSM'
+                                          ? schoolLevel === 'rendah'
+                                            ? 'KSSR'
+                                            : 'KSSM'
+                                          : '';
+                                      return (
+                                        <option key={s.id} value={s.id}>
+                                          {s.name} {s.code ? `(${s.code})` : ''}
+                                          {tagBadge ? ` · ${tagBadge}` : ''}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                          )}
+
+                          {/* Utamakan Blok Masa (1 / 2 / 3) */}
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={blockSize >= 2}
+                                onChange={(e) => {
+                                  const nextSize: 1 | 2 | 3 = e.target.checked
+                                    ? blockSize >= 2
+                                      ? blockSize
+                                      : 2
+                                    : 1;
+                                  onUpdateMapping({
+                                    ...m,
+                                    preferredBlockSize: nextSize,
+                                    preferDoublePeriod: nextSize >= 2,
+                                  });
+                                }}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                              />
+                              <span>Utamakan blok</span>
+                            </label>
+                            <div
+                              className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                              role="group"
+                              aria-label="Pilih saiz blok masa berturutan"
+                            >
+                              {([1, 2, 3] as const).map((sz) => (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateMapping({
+                                      ...m,
+                                      preferredBlockSize: sz,
+                                      preferDoublePeriod: sz >= 2,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 text-[11px] font-bold font-mono-tabular rounded-md transition-colors ${
+                                    blockSize === sz
+                                      ? 'bg-blue-600 text-white shadow-xs'
+                                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {sz}
+                                </button>
+                              ))}
+                            </div>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              masa berturutan
+                            </span>
+                          </div>
                         </div>
                       </td>
 
                       {/* COLUMN 2: TAGGING GURU */}
                       <td
                         className={`px-4 py-3.5 border-r border-slate-200 dark:border-slate-800 ${
-                          isCoTeaching ? 'co-teaching-slash-cell' : ''
+                          isCoTeaching || isMerged
+                            ? 'co-teaching-slash-cell'
+                            : ''
                         }`}
                       >
-                        <div className="space-y-2">
-                          {hasMultipleTeachers && (
-                            <div className="space-y-1.5 pb-1">
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-                                <div className="inline-flex items-center gap-1 p-0.5 bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onUpdateMapping({
-                                        ...m,
-                                        multiTeacherMode: 'co_teaching',
-                                      })
-                                    }
-                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
-                                      isCoTeaching
-                                        ? 'bg-indigo-600 text-white shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    Serentak (Co-Teach)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onUpdateMapping({
-                                        ...m,
-                                        multiTeacherMode: 'agihan',
-                                      })
-                                    }
-                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
-                                      isAgihan
-                                        ? 'bg-teal-600 text-white shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    Agihan / Bergilir
-                                  </button>
-                                </div>
-
-                                <span
-                                  className={`font-mono-tabular inline-flex items-center gap-1 ${
-                                    isAgihan
-                                      ? 'text-teal-800 dark:text-teal-300'
-                                      : 'text-indigo-700 dark:text-indigo-300'
-                                  }`}
-                                >
-                                  <Users className="w-3.5 h-3.5" />
-                                  {m.teacherAssignments.length} guru ·{' '}
-                                  {totalPeriods} waktu
-                                </span>
-                              </div>
-                              <p
-                                className={`text-[10px] leading-snug ${
-                                  isAgihan
-                                    ? 'text-teal-800 dark:text-teal-300'
-                                    : 'text-indigo-700 dark:text-indigo-300'
-                                }`}
-                              >
-                                {isAgihan
-                                  ? 'Agihan Pintar: Setiap guru disusun secara berasingan mengikut hari/slot yang sesuai tanpa pertembungan.'
-                                  : 'Co-Teaching: Guru mengajar serentak dalam slot & kelas yang sama.'}
-                              </p>
+                        {isMerged ? (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                              <span className="text-indigo-800 dark:text-indigo-200">
+                                Merge 2 Subjek (Diagonal)
+                              </span>
+                              <span className="font-mono-tabular inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
+                                <Users className="w-3.5 h-3.5" />
+                                {totalPeriods} waktu kelas
+                              </span>
                             </div>
-                          )}
 
-                          <div className="space-y-2.5">
-                            {m.teacherAssignments.map((ta, tIdx) => (
-                              <div
-                                key={tIdx}
-                                className={`flex items-center gap-2 ${
-                                  isCoTeaching && tIdx === 0
-                                    ? 'pb-1.5'
-                                    : isCoTeaching && tIdx > 0
-                                    ? 'pt-1.5'
-                                    : ''
-                                }`}
-                              >
-                                <div className="flex-1 min-w-0">
-                                  {hasMultipleTeachers && (
-                                    <span
-                                      className={`block text-[10px] font-semibold mb-0.5 ${
-                                        isAgihan
-                                          ? 'text-teal-700 dark:text-teal-300'
-                                          : 'text-indigo-700 dark:text-indigo-300'
-                                      }`}
-                                    >
-                                      {isCoTeaching
-                                        ? tIdx === 0
-                                          ? 'Guru 1 (Bahagian Atas)'
-                                          : `Guru ${tIdx + 1} (Bahagian Bawah)`
-                                        : `Guru ${tIdx + 1}`}
-                                    </span>
-                                  )}
+                            {/* Guru Subjek 1 */}
+                            <div className="p-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 border border-sky-200 dark:border-sky-800 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-sky-800 dark:text-sky-300 truncate">
+                                  Guru Subjek 1:{' '}
+                                  {subj?.code || subj?.name || 'Subjek 1'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddCoTeacher(m)}
+                                  className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap"
+                                >
+                                  + Guru
+                                </button>
+                              </div>
+                              {m.teacherAssignments.map((ta, tIdx) => (
+                                <div
+                                  key={tIdx}
+                                  className="flex items-center gap-2"
+                                >
                                   <select
                                     value={ta.teacherId}
                                     onChange={(e) =>
@@ -590,7 +824,7 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                         e.target.value
                                       )
                                     }
-                                    className="w-full px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                                   >
                                     {teachers.map((t) => (
                                       <option key={t.id} value={t.id}>
@@ -598,15 +832,7 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                       </option>
                                     ))}
                                   </select>
-                                </div>
-
-                                <div className="w-24 shrink-0">
-                                  {hasMultipleTeachers && (
-                                    <span className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
-                                      Masa
-                                    </span>
-                                  )}
-                                  <div className="relative">
+                                  <div className="w-20 shrink-0 relative">
                                     <input
                                       type="number"
                                       min={0.5}
@@ -620,45 +846,319 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                           Number(e.target.value)
                                         )
                                       }
-                                      title="Jumlah masa mengajar seminggu (boleh set dari 0.5 untuk slot 15 minit)"
-                                      className="w-full px-2.5 py-1.5 pr-9 text-sm font-mono-tabular bg-white/95 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                      className="w-full px-2 py-1.5 pr-7 text-xs font-mono-tabular bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                                     />
-                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 pointer-events-none">
+                                    <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9.5px] text-slate-400 pointer-events-none">
                                       wkt
                                     </span>
                                   </div>
+                                  {m.teacherAssignments.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRemoveTeacherSlot(m, tIdx)
+                                      }
+                                      className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                      title="Buang guru"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
+                              ))}
+                            </div>
 
-                                {m.teacherAssignments.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleRemoveTeacherSlot(m, tIdx)
-                                    }
-                                    className={`p-1.5 text-slate-400 hover:text-red-600 hover:bg-white dark:hover:bg-slate-800 rounded-lg ${
-                                      hasMultipleTeachers ? 'mt-4' : ''
-                                    }`}
-                                    title="Buang guru ini"
-                                  >
-                                    <X className="w-4 h-4" />
-                                  </button>
-                                )}
+                            {/* Guru Subjek 2 (Merge) */}
+                            <div className="p-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 border border-indigo-200 dark:border-indigo-800 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 truncate">
+                                  Guru Subjek 2:{' '}
+                                  {mergedSubj?.code ||
+                                    mergedSubj?.name ||
+                                    'Subjek 2'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddMergedTeacher(m)}
+                                  className="text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline whitespace-nowrap"
+                                >
+                                  + Guru
+                                </button>
                               </div>
-                            ))}
-                          </div>
+                              {mergedAssignments.length === 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddMergedTeacher(m)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-700 rounded-lg"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  Pilih Guru Subjek 2
+                                </button>
+                              ) : (
+                                mergedAssignments.map((ta, tIdx) => (
+                                  <div
+                                    key={tIdx}
+                                    className="flex items-center gap-2"
+                                  >
+                                    <select
+                                      value={ta.teacherId}
+                                      onChange={(e) =>
+                                        handleMergedTeacherChange(
+                                          m,
+                                          tIdx,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                                    >
+                                      {teachers.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                          {t.name} ({t.code})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <div className="w-20 shrink-0 relative">
+                                      <input
+                                        type="number"
+                                        min={0.5}
+                                        max={40}
+                                        step={0.5}
+                                        value={ta.periodsPerWeek}
+                                        onChange={(e) =>
+                                          handleMergedPeriodsChange(
+                                            m,
+                                            tIdx,
+                                            Number(e.target.value)
+                                          )
+                                        }
+                                        className="w-full px-2 py-1.5 pr-7 text-xs font-mono-tabular bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                                      />
+                                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9.5px] text-slate-400 pointer-events-none">
+                                        wkt
+                                      </span>
+                                    </div>
+                                    {mergedAssignments.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleRemoveMergedTeacher(m, tIdx)
+                                        }
+                                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                        title="Buang guru"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
 
-                          <div className="pt-1 flex items-center justify-between">
-                            <button
-                              type="button"
-                              onClick={() => handleAddCoTeacher(m)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-white/90 dark:bg-slate-800 border border-blue-200 dark:border-blue-700 rounded-lg hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors"
-                              title="Tambah tagging guru (Co-Teaching atau Agihan Bergilir)"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              Tambah Guru (Co-Teach / Agihan)
-                            </button>
+                            {(() => {
+                              const pMax =
+                                m.teacherAssignments.length > 0
+                                  ? Math.max(
+                                      ...m.teacherAssignments.map(
+                                        (a) => a.periodsPerWeek
+                                      )
+                                    )
+                                  : 0;
+                              const mMax =
+                                mergedAssignments.length > 0
+                                  ? Math.max(
+                                      ...mergedAssignments.map(
+                                        (a) => a.periodsPerWeek
+                                      )
+                                    )
+                                  : 0;
+                              const overlap = Math.min(pMax, mMax);
+                              const diff = Math.abs(pMax - mMax);
+                              return (
+                                <p className="text-[10px] leading-snug text-indigo-800 dark:text-indigo-200">
+                                  {diff > 0 && overlap > 0
+                                    ? `${overlap} waktu berjalan serentak (diagonal); baki ${diff} waktu berjalan sebagai ${
+                                        pMax > mMax
+                                          ? subj?.code || 'Subjek 1'
+                                          : mergedSubj?.code || 'Subjek 2'
+                                      } sahaja.`
+                                    : 'Kedua-dua subjek berjalan serentak dalam slot sama secara diagonal. Masa pengajaran setiap guru direkod dalam Jadual Individu Guru.'}
+                                </p>
+                              );
+                            })()}
                           </div>
-                        </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {hasMultipleTeachers && (
+                              <div className="space-y-1.5 pb-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                                  <div className="inline-flex items-center gap-1 p-0.5 bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateMapping({
+                                          ...m,
+                                          multiTeacherMode: 'co_teaching',
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
+                                        isCoTeaching
+                                          ? 'bg-indigo-600 text-white shadow-xs'
+                                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      Serentak (Co-Teach)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateMapping({
+                                          ...m,
+                                          multiTeacherMode: 'agihan',
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
+                                        isAgihan
+                                          ? 'bg-teal-600 text-white shadow-xs'
+                                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      Agihan / Bergilir
+                                    </button>
+                                  </div>
+
+                                  <span
+                                    className={`font-mono-tabular inline-flex items-center gap-1 ${
+                                      isAgihan
+                                        ? 'text-teal-800 dark:text-teal-300'
+                                        : 'text-indigo-700 dark:text-indigo-300'
+                                    }`}
+                                  >
+                                    <Users className="w-3.5 h-3.5" />
+                                    {m.teacherAssignments.length} guru ·{' '}
+                                    {totalPeriods} waktu
+                                  </span>
+                                </div>
+                                <p
+                                  className={`text-[10px] leading-snug ${
+                                    isAgihan
+                                      ? 'text-teal-800 dark:text-teal-300'
+                                      : 'text-indigo-700 dark:text-indigo-300'
+                                  }`}
+                                >
+                                  {isAgihan
+                                    ? 'Agihan Pintar: Setiap guru disusun secara berasingan mengikut hari/slot yang sesuai tanpa pertembungan.'
+                                    : 'Co-Teaching: Guru mengajar serentak dalam slot & kelas yang sama.'}
+                                </p>
+                              </div>
+                            )}
+
+                            <div className="space-y-2.5">
+                              {m.teacherAssignments.map((ta, tIdx) => (
+                                <div
+                                  key={tIdx}
+                                  className={`flex items-center gap-2 ${
+                                    isCoTeaching && tIdx === 0
+                                      ? 'pb-1.5'
+                                      : isCoTeaching && tIdx > 0
+                                      ? 'pt-1.5'
+                                      : ''
+                                  }`}
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    {hasMultipleTeachers && (
+                                      <span
+                                        className={`block text-[10px] font-semibold mb-0.5 ${
+                                          isAgihan
+                                            ? 'text-teal-700 dark:text-teal-300'
+                                            : 'text-indigo-700 dark:text-indigo-300'
+                                        }`}
+                                      >
+                                        {isCoTeaching
+                                          ? tIdx === 0
+                                            ? 'Guru 1 (Bahagian Atas)'
+                                            : `Guru ${tIdx + 1} (Bahagian Bawah)`
+                                          : `Guru ${tIdx + 1}`}
+                                      </span>
+                                    )}
+                                    <select
+                                      value={ta.teacherId}
+                                      onChange={(e) =>
+                                        handleTeacherChange(
+                                          m,
+                                          tIdx,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                    >
+                                      {teachers.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                          {t.name} ({t.code})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <div className="w-24 shrink-0">
+                                    {hasMultipleTeachers && (
+                                      <span className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                                        Masa
+                                      </span>
+                                    )}
+                                    <div className="relative">
+                                      <input
+                                        type="number"
+                                        min={0.5}
+                                        max={40}
+                                        step={0.5}
+                                        value={ta.periodsPerWeek}
+                                        onChange={(e) =>
+                                          handlePeriodsChange(
+                                            m,
+                                            tIdx,
+                                            Number(e.target.value)
+                                          )
+                                        }
+                                        title="Jumlah masa mengajar seminggu (boleh set dari 0.5 untuk slot 15 minit)"
+                                        className="w-full px-2.5 py-1.5 pr-9 text-sm font-mono-tabular bg-white/95 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                      />
+                                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 pointer-events-none">
+                                        wkt
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {m.teacherAssignments.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRemoveTeacherSlot(m, tIdx)
+                                      }
+                                      className={`p-1.5 text-slate-400 hover:text-red-600 hover:bg-white dark:hover:bg-slate-800 rounded-lg ${
+                                        hasMultipleTeachers ? 'mt-4' : ''
+                                      }`}
+                                      title="Buang guru ini"
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="pt-1 flex items-center justify-between">
+                              <button
+                                type="button"
+                                onClick={() => handleAddCoTeacher(m)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-white/90 dark:bg-slate-800 border border-blue-200 dark:border-blue-700 rounded-lg hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors"
+                                title="Tambah tagging guru (Co-Teaching atau Agihan Bergilir)"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Tambah Guru (Co-Teach / Agihan)
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </td>
 
                       {/* COLUMN 3: TAGGING KELAS */}
@@ -678,7 +1178,8 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                 const nextCandidates =
                                   getMatchingSubjectsForCurriculum(nextCurr);
                                 const keepCurrSubj =
-                                  subj && subjectMatchesCurriculum(subj, nextCurr);
+                                  subj &&
+                                  subjectMatchesCurriculum(subj, nextCurr);
                                 onUpdateMapping({
                                   ...m,
                                   classId: e.target.value,
@@ -709,16 +1210,18 @@ export const MappingPanel: React.FC<MappingPanelProps> = ({
                                     const keepCurrSubj =
                                       subj &&
                                       subjectMatchesCurriculum(subj, curr);
+                                    const nextBlockSize: 1 | 2 | 3 =
+                                      curr === 'KP27' && blockSize < 2
+                                        ? 2
+                                        : blockSize;
                                     onUpdateMapping({
                                       ...m,
                                       curriculum: curr,
                                       subjectId: keepCurrSubj
                                         ? m.subjectId
                                         : nextCandidates[0]?.id ?? m.subjectId,
-                                      preferDoublePeriod:
-                                        curr === 'KP27'
-                                          ? true
-                                          : m.preferDoublePeriod,
+                                      preferDoublePeriod: nextBlockSize >= 2,
+                                      preferredBlockSize: nextBlockSize,
                                     });
                                   }}
                                   className={`flex-1 py-1 text-xs font-bold rounded-md transition-colors ${

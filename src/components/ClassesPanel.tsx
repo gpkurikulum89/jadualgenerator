@@ -8,7 +8,10 @@ import {
   Teacher,
 } from '../types/timetable';
 import { CutePanelIcon } from './CuteIcons';
-import { getMappingTotalClassPeriods } from '../utils/scheduler';
+import {
+  getConsumedStandaloneMappingIds,
+  getMappingTotalClassPeriods,
+} from '../utils/scheduler';
 import { Plus, Trash2, Edit2, Check, X } from 'lucide-react';
 
 interface ClassesPanelProps {
@@ -66,9 +69,11 @@ export const ClassesPanel: React.FC<ClassesPanelProps> = ({
   const allowedCurriculums: CurriculumType[] =
     schoolLevel === 'rendah' ? ['KP27', 'KSSR'] : ['KSSM'];
 
+  const consumedIds = getConsumedStandaloneMappingIds(mappings);
+
   const getClassPeriods = (classId: string): number => {
     return mappings
-      .filter((m) => m.classId === classId)
+      .filter((m) => m.classId === classId && !consumedIds.has(m.id))
       .reduce(
         (acc, m) =>
           acc + getMappingTotalClassPeriods(m, subjectMap.get(m.subjectId)),

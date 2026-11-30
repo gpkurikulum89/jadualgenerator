@@ -22,6 +22,7 @@ import {
 } from './timeSlots';
 import {
   expandMappingToPeriods,
+  getConsumedStandaloneMappingIds,
   getEffectiveMultiTeacherMode,
 } from './scheduler';
 
@@ -50,6 +51,9 @@ interface SlotCellMeta {
   isCoTeach?: boolean;
   coT1?: string;
   coT2?: string;
+  isMergedSubject?: boolean;
+  mergedSubjectText?: string;
+  mergedTeacherText?: string;
   locked?: boolean;
 }
 
@@ -182,6 +186,9 @@ function buildSlotCellMeta(
   }
 
   const subj = slot.subjectId ? subjectMap.get(slot.subjectId) : undefined;
+  const mergedSubj = slot.mergedSubjectId
+    ? subjectMap.get(slot.mergedSubjectId)
+    : undefined;
   const fallbackLabel =
     slot.customLabel ||
     (slot.slotKind === 'pembentukan_karakter'
@@ -195,15 +202,36 @@ function buildSlotCellMeta(
       : 'SUB');
   const subjectText = subj?.code || subj?.name || fallbackLabel;
 
-  const tCodes = slot.teacherIds
-    .map(
-      (tid) =>
-        teacherMap.get(tid)?.code ||
-        teacherMap.get(tid)?.name.split(' ')[0] ||
-        ''
-    )
-    .filter(Boolean);
+  const mapCodes = (ids: string[]) =>
+    ids
+      .map(
+        (tid) =>
+          teacherMap.get(tid)?.code ||
+          teacherMap.get(tid)?.name.split(' ')[0] ||
+          ''
+      )
+      .filter(Boolean);
 
+  if (mergedSubj) {
+    const primaryIds =
+      slot.primaryTeacherIds ??
+      slot.teacherIds.filter((id) => !slot.mergedTeacherIds?.includes(id));
+    const mergedIds = slot.mergedTeacherIds ?? [];
+    const primaryTCodes = mapCodes(primaryIds);
+    const mergedTCodes = mapCodes(mergedIds);
+    return {
+      type: 'slot',
+      subjectText,
+      teacherText: primaryTCodes.join('/'),
+      slotKind: slot.slotKind,
+      isMergedSubject: true,
+      mergedSubjectText: mergedSubj.code || mergedSubj.name,
+      mergedTeacherText: mergedTCodes.join('/'),
+      locked: slot.locked,
+    };
+  }
+
+  const tCodes = mapCodes(slot.teacherIds);
   const isCoTeach = Boolean(slot.isCoTeaching) && tCodes.length >= 2;
   return {
     type: 'slot',
@@ -254,6 +282,46 @@ function drawSlotCellInPDF(
     doc.rect(x, y, w, h, 'F');
     doc.setDrawColor(203, 213, 225);
     doc.rect(x, y, w, h, 'S');
+    return;
+  }
+
+  if (meta.isMergedSubject && meta.mergedSubjectText) {
+    doc.setFillColor(224, 242, 254); // light sky top-left
+    doc.triangle(x, y, x + w, y, x, y + h, 'F');
+    doc.setFillColor(237, 233, 254); // light violet bottom-right
+    doc.triangle(x + w, y, x + w, y + h, x, y + h, 'F');
+    doc.setDrawColor(99, 102, 241);
+    doc.setLineWidth(0.3);
+    doc.line(x, y + h, x + w, y);
+    doc.setDrawColor(199, 210, 254);
+    doc.setLineWidth(0.2);
+    doc.rect(x, y, w, h, 'S');
+
+    // Top-left: Subject 1 + Teacher 1
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(12, 74, 110);
+    doc.text(meta.subjectText, x + 1, y + 3.4, { maxWidth: w * 0.72 });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.2);
+    doc.setTextColor(7, 89, 133);
+    doc.text(meta.teacherText || '-', x + 1, y + 5.7, { maxWidth: w * 0.65 });
+
+    // Bottom-right: Subject 2 + Teacher 2
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(49, 46, 129);
+    doc.text(meta.mergedSubjectText, x + w - 1, y + h - 3.3, {
+      align: 'right',
+      maxWidth: w * 0.72,
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.2);
+    doc.setTextColor(67, 56, 202);
+    doc.text(meta.mergedTeacherText || '-', x + w - 1, y + h - 1, {
+      align: 'right',
+      maxWidth: w * 0.65,
+    });
     return;
   }
 
@@ -398,6 +466,41 @@ function formatSlotTextForGrid(
       : slot.slotKind === 'kokurikulum'
       ? 'Kokurikulum'
       : 'SUB');
+
+  const mergedSubj = slot.mergedSubjectId
+    ? subjectMap.get(slot.mergedSubjectId)
+    : undefined;
+  if (mergedSubj) {
+    const primaryIds =
+      slot.primaryTeacherIds ??
+      slot.teacherIds.filter((id) => !slot.mergedTeacherIds?.includes(id));
+    const mergedIds = slot.mergedTeacherIds ?? [];
+    const pCodes = primaryIds
+      .map(
+        (tid) =>
+          teacherMap.get(tid)?.code ||
+          teacherMap.get(tid)?.name.split(' ')[0] ||
+          ''
+      )
+      .filter(Boolean)
+      .join('/');
+    const mCodes = mergedIds
+      .map(
+        (tid) =>
+          teacherMap.get(tid)?.code ||
+          teacherMap.get(tid)?.name.split(' ')[0] ||
+          ''
+      )
+      .filter(Boolean)
+      .join('/');
+    const pLabel = `${subj?.code || subj?.name || fallbackLabel}${
+      pCodes ? ` (${pCodes})` : ''
+    }`;
+    const mLabel = `${mergedSubj.code || mergedSubj.name}${
+      mCodes ? ` (${mCodes})` : ''
+    }`;
+    return `${pLabel} / ${mLabel}`;
+  }
 
   const tCodes = slot.teacherIds
     .map(
@@ -792,6 +895,57 @@ export function exportClassTimetablePDF(
 
           if (meta.type !== 'slot') return;
 
+          if (meta.isMergedSubject && meta.mergedSubjectText) {
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.25);
+            doc.line(x, y + h, x + w, y);
+
+            // Top-left: Subjek 1 + Guru 1
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.setTextColor(0, 0, 0);
+            doc.text(meta.subjectText.toUpperCase(), x + 1.3, y + 6.2, {
+              maxWidth: w * 0.72,
+            });
+            if (meta.teacherText) {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(5.2);
+              doc.text(
+                meta.teacherText.replace(/\//g, ' / ').toUpperCase(),
+                x + 1.3,
+                y + 9.8,
+                { maxWidth: w * 0.65 }
+              );
+            }
+
+            // Bottom-right: Subjek 2 + Guru 2
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.text(
+              meta.mergedSubjectText.toUpperCase(),
+              x + w - 1.3,
+              y + h - 5,
+              {
+                align: 'right',
+                maxWidth: w * 0.72,
+              }
+            );
+            if (meta.mergedTeacherText) {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(5.2);
+              doc.text(
+                meta.mergedTeacherText.replace(/\//g, ' / ').toUpperCase(),
+                x + w - 1.3,
+                y + h - 1.5,
+                {
+                  align: 'right',
+                  maxWidth: w * 0.65,
+                }
+              );
+            }
+            return;
+          }
+
           // Subject code centered and bold (Image 3 style)
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(10.5);
@@ -963,8 +1117,39 @@ export function exportTeacherTimetablePDF(
           } else {
             const slot = matching[0];
             const cls = classMap.get(slot.classId);
-            const subj = subjectMap.get(slot.subjectId);
-            const partners = slot.teacherIds
+            const primarySubj = subjectMap.get(slot.subjectId);
+            const mergedSubj = slot.mergedSubjectId
+              ? subjectMap.get(slot.mergedSubjectId)
+              : undefined;
+            const isMergedSlot = Boolean(mergedSubj);
+            const isMergedRole = Boolean(
+              isMergedSlot && slot.mergedTeacherIds?.includes(teacher.id)
+            );
+            const isPrimaryRole = isMergedSlot
+              ? slot.primaryTeacherIds
+                ? slot.primaryTeacherIds.includes(teacher.id)
+                : !isMergedRole
+              : true;
+
+            const activeSubj =
+              isMergedSlot && isMergedRole && !isPrimaryRole
+                ? mergedSubj
+                : primarySubj;
+            const subjectText = isMergedSlot
+              ? isPrimaryRole && isMergedRole
+                ? `${primarySubj?.code || primarySubj?.name || 'SUB1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB2'}`
+                : activeSubj?.code || activeSubj?.name || slot.customLabel || ''
+              : primarySubj?.code ||
+                primarySubj?.name ||
+                (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || '');
+            const sameSubjectTeacherIds = isMergedSlot
+              ? isPrimaryRole && !isMergedRole
+                ? slot.primaryTeacherIds ?? []
+                : isMergedRole && !isPrimaryRole
+                ? slot.mergedTeacherIds ?? []
+                : []
+              : slot.teacherIds;
+            const partners = sameSubjectTeacherIds
               .filter((id) => id !== teacher.id)
               .map(
                 (id) =>
@@ -973,6 +1158,9 @@ export function exportTeacherTimetablePDF(
                   ''
               )
               .filter(Boolean);
+            const partnerText =
+              partners.length > 0 ? `+${partners.join('/')}` : undefined;
+
             rowMeta.push({
               type: 'slot',
               classText:
@@ -981,13 +1169,12 @@ export function exportTeacherTimetablePDF(
                       .map((m) => classMap.get(m.classId)?.name ?? 'Kelas')
                       .join(' / ')
                   : cls?.name ?? 'Kelas',
-              subjectText:
-                subj?.code ||
-                subj?.name ||
-                (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || ''),
-              partnerText: partners.length > 0 ? `+${partners.join('/')}` : undefined,
+              subjectText,
+              partnerText,
               slotKind: slot.slotKind,
-              isCoTeach: Boolean(slot.isCoTeaching),
+              isCoTeach: isMergedSlot
+                ? partners.length > 0
+                : Boolean(slot.isCoTeaching),
             });
             row.push('');
           }
@@ -1308,12 +1495,32 @@ export function exportTimetableExcel(ctx: ExportContext): void {
           matching
             .map((slot) => {
               const cls = classMap.get(slot.classId);
-              const subj = subjectMap.get(slot.subjectId);
-              return `${cls?.name || ''} - ${
-                subj?.code ||
-                subj?.name ||
-                (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || '')
-              }`;
+              const primarySubj = subjectMap.get(slot.subjectId);
+              const mergedSubj = slot.mergedSubjectId
+                ? subjectMap.get(slot.mergedSubjectId)
+                : undefined;
+              const isMergedSlot = Boolean(mergedSubj);
+              const isMergedRole = Boolean(
+                isMergedSlot && slot.mergedTeacherIds?.includes(teacher.id)
+              );
+              const isPrimaryRole = isMergedSlot
+                ? slot.primaryTeacherIds
+                  ? slot.primaryTeacherIds.includes(teacher.id)
+                  : !isMergedRole
+                : true;
+              const subjLabel = isMergedSlot
+                ? isPrimaryRole && isMergedRole
+                  ? `${primarySubj?.code || primarySubj?.name || 'SUB1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB2'}`
+                  : (isMergedRole ? mergedSubj : primarySubj)?.code ||
+                    (isMergedRole ? mergedSubj : primarySubj)?.name ||
+                    slot.customLabel ||
+                    ''
+                : primarySubj?.code ||
+                  primarySubj?.name ||
+                  (slot.slotKind === 'perhimpunan'
+                    ? 'PER'
+                    : slot.customLabel || '');
+              return `${cls?.name || ''} - ${subjLabel}`;
             })
             .join(' | ')
         );
@@ -1341,25 +1548,49 @@ export function exportTimetableExcel(ctx: ExportContext): void {
     ],
   ];
 
+  const consumedMappingIds = getConsumedStandaloneMappingIds(mappings);
+
   mappings.forEach((m) => {
+    const isConsumed = consumedMappingIds.has(m.id);
     const subjObj = subjectMap.get(m.subjectId);
-    const subj = subjObj?.name ?? '';
+    const mergedObj =
+      m.isMergedSubject && m.mergedSubjectId
+        ? subjectMap.get(m.mergedSubjectId)
+        : undefined;
+    const subj = mergedObj
+      ? `${subjObj?.name ?? ''} / ${mergedObj.name}`
+      : subjObj?.name ?? '';
     const cls = classMap.get(m.classId)?.name ?? '';
-    const expanded = expandMappingToPeriods(m, subjObj);
+    const expanded = isConsumed ? [] : expandMappingToPeriods(m, subjObj);
     const hasMulti =
       m.teacherAssignments.filter((a) => a.teacherId && a.periodsPerWeek > 0)
         .length >= 2;
-    const modeLabel = !hasMulti
+    const modeLabel = isConsumed
+      ? 'Digabung (Merge)'
+      : mergedObj
+      ? 'Merge Subjek'
+      : !hasMulti
       ? 'Tunggal'
       : getEffectiveMultiTeacherMode(m, subjObj) === 'agihan'
       ? 'Agihan Guru'
       : 'Co-Teaching';
-    const tList = m.teacherAssignments
+    const primaryTList = m.teacherAssignments
       .map(
         (a) =>
           `${teacherMap.get(a.teacherId)?.name ?? ''} (${a.periodsPerWeek} masa)`
       )
       .join(' | ');
+    const mergedTList = mergedObj
+      ? (m.mergedTeacherAssignments ?? [])
+          .map(
+            (a) =>
+              `${teacherMap.get(a.teacherId)?.name ?? ''} (${a.periodsPerWeek} masa)`
+          )
+          .join(' | ')
+      : '';
+    const tList = mergedObj
+      ? `${subjObj?.code || 'S1'}: ${primaryTList} || ${mergedObj.code || 'S2'}: ${mergedTList}`
+      : primaryTList;
     mappingRows.push([
       subj,
       cls,

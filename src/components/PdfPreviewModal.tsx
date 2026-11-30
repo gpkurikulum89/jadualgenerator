@@ -454,6 +454,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 const subj = slot.subjectId
                                   ? subjectMap.get(slot.subjectId)
                                   : undefined;
+                                const mergedSubj = slot.mergedSubjectId
+                                  ? subjectMap.get(slot.mergedSubjectId)
+                                  : undefined;
                                 const subjCode =
                                   slot.slotKind === 'perhimpunan'
                                     ? 'PER'
@@ -461,15 +464,77 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       subj?.name ||
                                       slot.customLabel ||
                                       '';
-                                const tCodes = slot.teacherIds
-                                  .map(
-                                    (tid) =>
-                                      teacherMap.get(tid)?.code ||
-                                      teacherMap.get(tid)?.name.split(' ')[0] ||
-                                      ''
-                                  )
-                                  .filter(Boolean)
-                                  .join(' / ');
+                                const mapTeacherCodes = (ids: string[]) =>
+                                  ids
+                                    .map(
+                                      (tid) =>
+                                        teacherMap.get(tid)?.code ||
+                                        teacherMap.get(tid)?.name.split(' ')[0] ||
+                                        ''
+                                    )
+                                    .filter(Boolean)
+                                    .join(' / ');
+
+                                if (mergedSubj) {
+                                  const primaryIds =
+                                    slot.primaryTeacherIds ??
+                                    slot.teacherIds.filter(
+                                      (id) => !slot.mergedTeacherIds?.includes(id)
+                                    );
+                                  const mergedIds = slot.mergedTeacherIds ?? [];
+                                  const pTCodes = mapTeacherCodes(primaryIds);
+                                  const mTCodes = mapTeacherCodes(mergedIds);
+                                  const mergedCode =
+                                    mergedSubj.code || mergedSubj.name;
+
+                                  return (
+                                    <td
+                                      key={p.id}
+                                      className="border border-black bg-white p-0 relative align-middle h-[68px]"
+                                    >
+                                      <svg
+                                        viewBox="0 0 100 100"
+                                        preserveAspectRatio="none"
+                                        className="absolute inset-0 w-full h-full pointer-events-none"
+                                        aria-hidden="true"
+                                      >
+                                        <line
+                                          x1="0"
+                                          y1="100"
+                                          x2="100"
+                                          y2="0"
+                                          stroke="#000000"
+                                          strokeWidth="1.2"
+                                          vectorEffect="non-scaling-stroke"
+                                        />
+                                      </svg>
+                                      <div className="relative z-10 h-full flex flex-col justify-between p-1">
+                                        <div className="text-left max-w-[75%]">
+                                          <div className="font-extrabold text-[11px] uppercase leading-tight truncate">
+                                            {subjCode}
+                                          </div>
+                                          {pTCodes && (
+                                            <div className="text-[8px] font-medium uppercase leading-none truncate">
+                                              {pTCodes}
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="text-right max-w-[75%] self-end">
+                                          <div className="font-extrabold text-[11px] uppercase leading-tight truncate">
+                                            {mergedCode}
+                                          </div>
+                                          {mTCodes && (
+                                            <div className="text-[8px] font-medium uppercase leading-none truncate">
+                                              {mTCodes}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  );
+                                }
+
+                                const tCodes = mapTeacherCodes(slot.teacherIds);
 
                                 return (
                                   <td
@@ -663,16 +728,39 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
                               const slot = matching[0];
                               const cls = classMap.get(slot.classId);
-                              const subj = slot.subjectId
+                              const primarySubj = slot.subjectId
                                 ? subjectMap.get(slot.subjectId)
                                 : undefined;
-                              const subjCode =
-                                slot.slotKind === 'perhimpunan'
-                                  ? 'PER'
-                                  : subj?.code ||
-                                    subj?.name ||
+                              const mergedSubj = slot.mergedSubjectId
+                                ? subjectMap.get(slot.mergedSubjectId)
+                                : undefined;
+                              const isMergedSlot = Boolean(mergedSubj);
+                              const isMergedRole = Boolean(
+                                isMergedSlot &&
+                                  slot.mergedTeacherIds?.includes(teacher.id)
+                              );
+                              const isPrimaryRole = isMergedSlot
+                                ? slot.primaryTeacherIds
+                                  ? slot.primaryTeacherIds.includes(teacher.id)
+                                  : !isMergedRole
+                                : true;
+                              const activeSubj =
+                                isMergedSlot && isMergedRole && !isPrimaryRole
+                                  ? mergedSubj
+                                  : primarySubj;
+                              const subjCode = isMergedSlot
+                                ? isPrimaryRole && isMergedRole
+                                  ? `${primarySubj?.code || primarySubj?.name || 'SUB1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB2'}`
+                                  : activeSubj?.code ||
+                                    activeSubj?.name ||
                                     slot.customLabel ||
-                                    '';
+                                    ''
+                                : slot.slotKind === 'perhimpunan'
+                                ? 'PER'
+                                : primarySubj?.code ||
+                                  primarySubj?.name ||
+                                  slot.customLabel ||
+                                  '';
                               const classLabel =
                                 matching.length > 1
                                   ? matching
@@ -682,7 +770,14 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       )
                                       .join('/')
                                   : cls?.name ?? '';
-                              const partners = slot.teacherIds
+                              const sameSubjectTeacherIds = isMergedSlot
+                                ? isPrimaryRole && !isMergedRole
+                                  ? slot.primaryTeacherIds ?? []
+                                  : isMergedRole && !isPrimaryRole
+                                  ? slot.mergedTeacherIds ?? []
+                                  : []
+                                : slot.teacherIds;
+                              const partners = sameSubjectTeacherIds
                                 .filter((id) => id !== teacher.id)
                                 .map(
                                   (id) =>
@@ -691,6 +786,10 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                     ''
                                 )
                                 .filter(Boolean);
+                              const partnerLabel =
+                                partners.length > 0
+                                  ? `+${partners.join('/')}`
+                                  : '';
 
                               return (
                                 <td
@@ -708,9 +807,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                         {classLabel}
                                       </div>
                                     )}
-                                  {partners.length > 0 && (
-                                    <div className="absolute bottom-0.5 left-1 text-[8px] text-slate-600 leading-none">
-                                      +{partners.join('/')}
+                                  {partnerLabel && (
+                                    <div className="absolute bottom-0.5 left-1 text-[8px] text-slate-600 leading-none truncate max-w-[58%]">
+                                      {partnerLabel}
                                     </div>
                                   )}
                                 </td>
@@ -883,6 +982,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                               const subj = slot.subjectId
                                 ? subjectMap.get(slot.subjectId)
                                 : undefined;
+                              const mergedSubj = slot.mergedSubjectId
+                                ? subjectMap.get(slot.mergedSubjectId)
+                                : undefined;
                               const code =
                                 slot.slotKind === 'perhimpunan'
                                   ? 'PER'
@@ -890,15 +992,80 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                     subj?.name ||
                                     slot.customLabel ||
                                     'SUB';
-                              const tCodes = slot.teacherIds
-                                .map(
-                                  (tid) =>
-                                    teacherMap.get(tid)?.code ||
-                                    teacherMap.get(tid)?.name.split(' ')[0] ||
-                                    ''
-                                )
-                                .filter(Boolean)
-                                .join('/');
+                              const mapTeacherCodes = (ids: string[]) =>
+                                ids
+                                  .map(
+                                    (tid) =>
+                                      teacherMap.get(tid)?.code ||
+                                      teacherMap.get(tid)?.name.split(' ')[0] ||
+                                      ''
+                                  )
+                                  .filter(Boolean)
+                                  .join('/');
+
+                              if (mergedSubj) {
+                                const primaryIds =
+                                  slot.primaryTeacherIds ??
+                                  slot.teacherIds.filter(
+                                    (id) => !slot.mergedTeacherIds?.includes(id)
+                                  );
+                                const mergedIds = slot.mergedTeacherIds ?? [];
+                                const pTCodes = mapTeacherCodes(primaryIds);
+                                const mTCodes = mapTeacherCodes(mergedIds);
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-slate-300 p-0.5 align-middle"
+                                  >
+                                    <div className="relative h-10 rounded overflow-hidden border border-indigo-200">
+                                      <svg
+                                        viewBox="0 0 100 100"
+                                        preserveAspectRatio="none"
+                                        className="absolute inset-0 w-full h-full pointer-events-none"
+                                        aria-hidden="true"
+                                      >
+                                        <polygon
+                                          points="0,0 100,0 0,100"
+                                          fill="#E0F2FE"
+                                        />
+                                        <polygon
+                                          points="100,0 100,100 0,100"
+                                          fill="#EDE9FE"
+                                        />
+                                        <line
+                                          x1="0"
+                                          y1="100"
+                                          x2="100"
+                                          y2="0"
+                                          stroke="#6366F1"
+                                          strokeWidth="1.8"
+                                          vectorEffect="non-scaling-stroke"
+                                        />
+                                      </svg>
+                                      <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 leading-none">
+                                        <div className="text-left max-w-[78%] text-sky-950">
+                                          <div className="font-extrabold text-[9.5px] truncate">
+                                            {code}
+                                          </div>
+                                          <div className="text-[7.5px] text-sky-900 truncate">
+                                            {pTCodes || '-'}
+                                          </div>
+                                        </div>
+                                        <div className="text-right max-w-[78%] self-end text-indigo-950">
+                                          <div className="font-extrabold text-[9.5px] truncate">
+                                            {mergedSubj.code || mergedSubj.name}
+                                          </div>
+                                          <div className="text-[7.5px] text-indigo-900 truncate">
+                                            {mTCodes || '-'}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                );
+                              }
+
+                              const tCodes = mapTeacherCodes(slot.teacherIds);
                               return (
                                 <td
                                   key={p.id}

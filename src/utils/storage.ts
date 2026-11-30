@@ -3,6 +3,7 @@ import {
   buildDefaultKp27Slots,
   buildDefaultKssrKssmSlots,
 } from './timeSlots';
+import { syncMappingsMergeRelations } from './scheduler';
 
 export const STORAGE_KEY = 'susunwaktu_school_scheduler_v1';
 
@@ -84,8 +85,40 @@ export function loadStateFromStorage(): AppState {
       teachers: Array.isArray(parsed.teachers) ? parsed.teachers : [],
       classes: Array.isArray(parsed.classes) ? parsed.classes : [],
       subjects: Array.isArray(parsed.subjects) ? parsed.subjects : [],
-      mappings: Array.isArray(parsed.mappings) ? parsed.mappings : [],
-      timetable: Array.isArray(parsed.timetable) ? parsed.timetable : [],
+      mappings: Array.isArray(parsed.mappings)
+        ? syncMappingsMergeRelations(parsed.mappings)
+        : [],
+      timetable: Array.isArray(parsed.timetable)
+        ? parsed.timetable.map((s) => {
+            if (!s.id.startsWith('manual_') && s.mergedSubjectId) {
+              const mIds = s.mergedTeacherIds ?? [];
+              const pIds =
+                s.primaryTeacherIds ?? (mIds.length === 0 ? s.teacherIds : []);
+              if (mIds.length === 0 && pIds.length > 0) {
+                return {
+                  ...s,
+                  teacherIds: pIds,
+                  primaryTeacherIds: undefined,
+                  mergedSubjectId: undefined,
+                  mergedTeacherIds: undefined,
+                  isCoTeaching: pIds.length >= 2,
+                };
+              }
+              if (pIds.length === 0 && mIds.length > 0) {
+                return {
+                  ...s,
+                  subjectId: s.mergedSubjectId,
+                  teacherIds: mIds,
+                  primaryTeacherIds: undefined,
+                  mergedSubjectId: undefined,
+                  mergedTeacherIds: undefined,
+                  isCoTeaching: mIds.length >= 2,
+                };
+              }
+            }
+            return s;
+          })
+        : [],
       lastReport: parsed.lastReport ?? null,
       attendanceByDate:
         parsed.attendanceByDate && typeof parsed.attendanceByDate === 'object'

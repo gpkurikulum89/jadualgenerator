@@ -257,26 +257,70 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                           );
                           const hasMultiClash = matchingSlots.length > 1;
                           const slot = matchingSlots[0];
-                          const subj = slot?.subjectId
+                          const primarySubj = slot?.subjectId
                             ? subjectMap.get(slot.subjectId)
                             : undefined;
+                          const mergedSubj = slot?.mergedSubjectId
+                            ? subjectMap.get(slot.mergedSubjectId)
+                            : undefined;
+                          const isMergedSlot = Boolean(slot && mergedSubj);
+                          const isMergedTeacherRole = Boolean(
+                            isMergedSlot &&
+                              slot?.mergedTeacherIds?.includes(selectedTeacher.id)
+                          );
+                          const isPrimaryTeacherRole = isMergedSlot
+                            ? slot?.primaryTeacherIds
+                              ? slot.primaryTeacherIds.includes(
+                                  selectedTeacher.id
+                                )
+                              : !isMergedTeacherRole
+                            : true;
+
+                          const subj =
+                            isMergedSlot &&
+                            isMergedTeacherRole &&
+                            !isPrimaryTeacherRole
+                              ? mergedSubj
+                              : primarySubj;
+                          const displaySubjText = isMergedSlot
+                            ? isPrimaryTeacherRole && isMergedTeacherRole
+                              ? `${primarySubj?.code || primarySubj?.name || 'SUB 1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB 2'}`
+                              : subj?.code ||
+                                subj?.name ||
+                                slot?.customLabel ||
+                                'Aktiviti'
+                            : primarySubj
+                            ? primarySubj.code || primarySubj.name
+                            : slot?.slotKind === 'perhimpunan'
+                            ? 'PER'
+                            : slot?.customLabel || 'Aktiviti';
                           const cls = slot
                             ? classMap.get(slot.classId)
                             : undefined;
                           const isClash =
                             hasMultiClash ||
                             (slot ? clashSlotIds.has(slot.id) : false);
-                          const partners = slot
-                            ? slot.teacherIds
-                                .filter((id) => id !== selectedTeacher.id)
-                                .map(
-                                  (id) =>
-                                    teacherMap.get(id)?.code ||
-                                    teacherMap.get(id)?.name.split(' ')[0] ||
-                                    ''
-                                )
-                                .filter(Boolean)
+                          const sameSubjectTeacherIds = slot
+                            ? isMergedSlot
+                              ? isPrimaryTeacherRole && !isMergedTeacherRole
+                                ? slot.primaryTeacherIds ?? []
+                                : isMergedTeacherRole && !isPrimaryTeacherRole
+                                ? slot.mergedTeacherIds ?? []
+                                : []
+                              : slot.teacherIds
                             : [];
+                          const partners = sameSubjectTeacherIds
+                            .filter((id) => id !== selectedTeacher.id)
+                            .map(
+                              (id) =>
+                                teacherMap.get(id)?.code ||
+                                teacherMap.get(id)?.name.split(' ')[0] ||
+                                ''
+                            )
+                            .filter(Boolean);
+                          const isSameSubjectCoTeach = isMergedSlot
+                            ? partners.length > 0
+                            : Boolean(slot?.isCoTeaching);
                           const isRehatSlot =
                             matchingSlots.length === 0 &&
                             (primaryPeriods[pIdx]?.kind === 'rehat' ||
@@ -303,7 +347,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                               className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle ${
                                 isClash
                                   ? 'bg-red-50 dark:bg-red-950/60'
-                                  : slot?.isCoTeaching
+                                  : isSameSubjectCoTeach
                                   ? 'co-teaching-slash-cell'
                                   : isLit
                                   ? 'bg-sky-50/70 dark:bg-sky-950/40'
@@ -342,14 +386,14 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                     <span
                                       className="truncate font-extrabold text-sm tracking-tight text-slate-900 dark:text-slate-100"
                                       title={
-                                        subj?.name || slot.customLabel || undefined
+                                        isMergedSlot &&
+                                        isPrimaryTeacherRole &&
+                                        isMergedTeacherRole
+                                          ? `${primarySubj?.name || ''} / ${mergedSubj?.name || ''}`
+                                          : subj?.name || slot.customLabel || undefined
                                       }
                                     >
-                                      {subj
-                                        ? subj.code || subj.name
-                                        : slot.slotKind === 'perhimpunan'
-                                        ? 'PER'
-                                        : slot.customLabel || 'Aktiviti'}
+                                      {displaySubjText}
                                     </span>
                                   </div>
 

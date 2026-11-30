@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { SubjectMapping, Teacher } from '../types/timetable';
 import { CutePanelIcon } from './CuteIcons';
+import { getConsumedStandaloneMappingIds } from '../utils/scheduler';
 import { Plus, Search, Trash2, Edit2, Check, X } from 'lucide-react';
 
 interface TeachersPanelProps {
@@ -53,11 +54,22 @@ export const TeachersPanel: React.FC<TeachersPanelProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<Teacher | null>(null);
 
+  const consumedIds = useMemo(
+    () => getConsumedStandaloneMappingIds(mappings),
+    [mappings]
+  );
+
   const getAssignedPeriods = (teacherId: string): number => {
     let total = 0;
     for (const m of mappings) {
+      if (consumedIds.has(m.id)) continue;
       for (const ta of m.teacherAssignments) {
         if (ta.teacherId === teacherId) total += ta.periodsPerWeek;
+      }
+      if (m.isMergedSubject && m.mergedTeacherAssignments) {
+        for (const ta of m.mergedTeacherAssignments) {
+          if (ta.teacherId === teacherId) total += ta.periodsPerWeek;
+        }
       }
     }
     return total;

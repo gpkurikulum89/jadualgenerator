@@ -25,7 +25,11 @@ import {
   saveStateToStorage,
 } from './utils/storage';
 import { getTrackForCurriculum } from './utils/timeSlots';
-import { detectAllClashes, generateSmartTimetable } from './utils/scheduler';
+import {
+  detectAllClashes,
+  generateSmartTimetable,
+  syncMappingsMergeRelations,
+} from './utils/scheduler';
 import {
   exportClassTimetablePDF,
   exportMasterTimetablePDF,
@@ -332,21 +336,36 @@ export default function App() {
   const handleDeleteTeacher = (id: string) => {
     setState((prev) => {
       const nextMappings = prev.mappings
-        .map((m) => ({
-          ...m,
-          teacherAssignments: m.teacherAssignments.filter(
+        .map((m) => {
+          const nextPrimary = m.teacherAssignments.filter(
             (ta) => ta.teacherId !== id
-          ),
-        }))
-        .filter((m) => m.teacherAssignments.length > 0);
+          );
+          const nextMerged = m.mergedTeacherAssignments?.filter(
+            (ta) => ta.teacherId !== id
+          );
+          return {
+            ...m,
+            teacherAssignments: nextPrimary,
+            mergedTeacherAssignments: nextMerged,
+          };
+        })
+        .filter(
+          (m) =>
+            m.teacherAssignments.length > 0 ||
+            (m.isMergedSubject && (m.mergedTeacherAssignments?.length ?? 0) > 0)
+        );
 
       const nextTimetable = prev.timetable
-        .map((s) => ({
-          ...s,
-          teacherIds: s.teacherIds.filter((tid) => tid !== id),
-          isCoTeaching:
-            s.teacherIds.filter((tid) => tid !== id).length >= 2,
-        }))
+        .map((s) => {
+          const nextTeacherIds = s.teacherIds.filter((tid) => tid !== id);
+          return {
+            ...s,
+            teacherIds: nextTeacherIds,
+            primaryTeacherIds: s.primaryTeacherIds?.filter((tid) => tid !== id),
+            mergedTeacherIds: s.mergedTeacherIds?.filter((tid) => tid !== id),
+            isCoTeaching: nextTeacherIds.length >= 2,
+          };
+        })
         .filter(
           (s) =>
             s.teacherIds.length > 0 ||
@@ -411,8 +430,34 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       subjects: prev.subjects.filter((s) => s.id !== id),
-      mappings: prev.mappings.filter((m) => m.subjectId !== id),
-      timetable: prev.timetable.filter((s) => s.subjectId !== id),
+      mappings: prev.mappings
+        .filter((m) => m.subjectId !== id)
+        .map((m) =>
+          m.mergedSubjectId === id
+            ? {
+                ...m,
+                isMergedSubject: false,
+                mergedSubjectId: undefined,
+                mergedTeacherAssignments: undefined,
+              }
+            : m
+        ),
+      timetable: prev.timetable
+        .filter((s) => s.subjectId !== id)
+        .map((s) => {
+          if (s.mergedSubjectId !== id) return s;
+          const remainingTeachers = s.primaryTeacherIds
+            ? [...s.primaryTeacherIds]
+            : s.teacherIds.filter((tid) => !s.mergedTeacherIds?.includes(tid));
+          return {
+            ...s,
+            teacherIds: remainingTeachers,
+            primaryTeacherIds: undefined,
+            mergedSubjectId: undefined,
+            mergedTeacherIds: undefined,
+            isCoTeaching: remainingTeachers.length >= 2,
+          };
+        }),
     }));
   };
 
@@ -421,14 +466,20 @@ export default function App() {
     const created: SubjectMapping = { ...mapping, id: makeId('m') };
     setState((prev) => ({
       ...prev,
-      mappings: [...prev.mappings, created],
+      mappings: syncMappingsMergeRelations(
+        [...prev.mappings, created],
+        created.id
+      ),
     }));
   };
 
   const handleUpdateMapping = (updated: SubjectMapping) => {
     setState((prev) => ({
       ...prev,
-      mappings: prev.mappings.map((m) => (m.id === updated.id ? updated : m)),
+      mappings: syncMappingsMergeRelations(
+        prev.mappings.map((m) => (m.id === updated.id ? updated : m)),
+        updated.id
+      ),
     }));
   };
 
@@ -467,6 +518,9 @@ export default function App() {
             classId: targetId,
             curriculum: targetClass?.defaultCurriculum ?? src.curriculum,
             teacherAssignments: src.teacherAssignments.map((ta) => ({ ...ta })),
+            mergedTeacherAssignments: src.mergedTeacherAssignments?.map((ta) => ({
+              ...ta,
+            })),
           });
         }
       }

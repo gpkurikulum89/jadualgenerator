@@ -29,9 +29,12 @@ interface TeachingBlock {
   track: ScheduleTrack;
   subjectId: string;
   teacherIds: string[];
+  primaryTeacherIds?: string[];
+  mergedSubjectId?: string;
+  mergedTeacherIds?: string[];
   curriculum: CurriculumType;
   isCoTeaching: boolean;
-  length: 1 | 2;
+  length: 1 | 2 | 3;
   priorityScore: number;
 }
 
@@ -77,11 +80,57 @@ export function expandMappingToPeriods(
   subject?: Subject
 ): {
   teacherIds: string[];
+  primaryTeacherIds?: string[];
+  mergedTeacherIds?: string[];
   isCoTeaching: boolean;
 }[] {
   const validAssignments = mapping.teacherAssignments.filter(
     (a) => a.teacherId && a.periodsPerWeek > 0
   );
+
+  // Merged subjects mode (e.g. Pendidikan Islam / Pendidikan Moral or Bahasa Arab / Bahasa Iban)
+  if (mapping.isMergedSubject && mapping.mergedSubjectId) {
+    const validMerged = (mapping.mergedTeacherAssignments ?? []).filter(
+      (a) => a.teacherId && a.periodsPerWeek > 0
+    );
+    const maxPrimary =
+      validAssignments.length > 0
+        ? Math.max(...validAssignments.map((a) => Math.ceil(a.periodsPerWeek)))
+        : 0;
+    const maxMerged =
+      validMerged.length > 0
+        ? Math.max(...validMerged.map((a) => Math.ceil(a.periodsPerWeek)))
+        : 0;
+    const maxPeriods = Math.max(maxPrimary, maxMerged);
+    if (maxPeriods === 0) return [];
+
+    const result: {
+      teacherIds: string[];
+      primaryTeacherIds?: string[];
+      mergedTeacherIds?: string[];
+      isCoTeaching: boolean;
+    }[] = [];
+
+    for (let p = 1; p <= maxPeriods; p++) {
+      const pTeachers = validAssignments
+        .filter((a) => Math.ceil(a.periodsPerWeek) >= p)
+        .map((a) => a.teacherId);
+      const mTeachers = validMerged
+        .filter((a) => Math.ceil(a.periodsPerWeek) >= p)
+        .map((a) => a.teacherId);
+      const allTeachers = Array.from(new Set([...pTeachers, ...mTeachers]));
+      if (allTeachers.length > 0) {
+        result.push({
+          teacherIds: allTeachers,
+          primaryTeacherIds: pTeachers,
+          mergedTeacherIds: mTeachers,
+          isCoTeaching: allTeachers.length >= 2,
+        });
+      }
+    }
+    return result;
+  }
+
   if (validAssignments.length === 0) return [];
 
   const mode = getEffectiveMultiTeacherMode(mapping, subject);
@@ -127,12 +176,175 @@ export function getMappingTotalClassPeriods(
   const valid = mapping.teacherAssignments.filter(
     (a) => a.teacherId && a.periodsPerWeek > 0
   );
+  if (mapping.isMergedSubject && mapping.mergedSubjectId) {
+    const validMerged = (mapping.mergedTeacherAssignments ?? []).filter(
+      (a) => a.teacherId && a.periodsPerWeek > 0
+    );
+    const maxPrimary =
+      valid.length > 0 ? Math.max(...valid.map((a) => a.periodsPerWeek)) : 0;
+    const maxMerged =
+      validMerged.length > 0
+        ? Math.max(...validMerged.map((a) => a.periodsPerWeek))
+        : 0;
+    return Math.max(maxPrimary, maxMerged);
+  }
   if (valid.length === 0) return 0;
   const mode = getEffectiveMultiTeacherMode(mapping, subject);
   if (mode === 'agihan' && valid.length >= 2) {
     return valid.reduce((sum, a) => sum + a.periodsPerWeek, 0);
   }
   return Math.max(...valid.map((a) => a.periodsPerWeek));
+}
+
+export function getMergedParentByClassAndSubject(
+  mappings: SubjectMapping[]
+): Map<string, SubjectMapping> {
+  const map = new Map<string, SubjectMapping>();
+  for (const m of mappings) {
+    if (
+      m.isMergedSubject &&
+      m.mergedSubjectId &&
+      m.mergedSubjectId !== m.subjectId
+    ) {
+      map.set(`${m.classId}__${m.mergedSubjectId}`, m);
+    }
+  }
+  return map;
+}
+
+export function getConsumedStandaloneMappingIds(
+  mappings: SubjectMapping[]
+): Set<string> {
+  const parentMap = getMergedParentByClassAndSubject(mappings);
+  const consumed = new Set<string>();
+  for (const m of mappings) {
+    if (m.isMergedSubject) continue;
+    const parent = parentMap.get(`${m.classId}__${m.subjectId}`);
+    if (parent && parent.id !== m.id) {
+      consumed.add(m.id);
+    }
+  }
+  return consumed;
+}
+
+export function resolveEffectiveMappingForSchedule(
+  mapping: SubjectMapping,
+  mappings: SubjectMapping[]
+): SubjectMapping {
+  if (!mapping.isMergedSubject || !mapping.mergedSubjectId) return mapping;
+  const hasValidMerged = (mapping.mergedTeacherAssignments ?? []).some(
+    (a) => a.teacherId && a.periodsPerWeek > 0
+  );
+  if (hasValidMerged) return mapping;
+  const standalone = mappings.find(
+    (x) =>
+      x.id !== mapping.id &&
+      x.classId === mapping.classId &&
+      x.subjectId === mapping.mergedSubjectId &&
+      !x.isMergedSubject &&
+      x.teacherAssignments.some((a) => a.teacherId && a.periodsPerWeek > 0)
+  );
+  if (!standalone) return mapping;
+  return {
+    ...mapping,
+    mergedTeacherAssignments: standalone.teacherAssignments.map((a) => ({
+      ...a,
+    })),
+  };
+}
+
+export function syncMappingsMergeRelations(
+  mappings: SubjectMapping[],
+  changedId?: string
+): SubjectMapping[] {
+  let next = mappings.map((m) => ({
+    ...m,
+    teacherAssignments: m.teacherAssignments.map((ta) => ({ ...ta })),
+    ...(m.mergedTeacherAssignments
+      ? {
+          mergedTeacherAssignments: m.mergedTeacherAssignments.map((ta) => ({
+            ...ta,
+          })),
+        }
+      : {}),
+  }));
+
+  if (changedId) {
+    const changed = next.find((m) => m.id === changedId);
+    if (changed) {
+      if (
+        changed.isMergedSubject &&
+        changed.mergedSubjectId &&
+        changed.mergedSubjectId !== changed.subjectId
+      ) {
+        const mergedTa = changed.mergedTeacherAssignments ?? [];
+        const hasValidMerged = mergedTa.some(
+          (a) => a.teacherId && a.periodsPerWeek > 0
+        );
+        if (hasValidMerged) {
+          next = next.map((m) =>
+            m.id !== changed.id &&
+            !m.isMergedSubject &&
+            m.classId === changed.classId &&
+            m.subjectId === changed.mergedSubjectId
+              ? {
+                  ...m,
+                  teacherAssignments: mergedTa.map((ta) => ({ ...ta })),
+                }
+              : m
+          );
+        }
+      } else if (!changed.isMergedSubject) {
+        const hasValidPrimary = changed.teacherAssignments.some(
+          (a) => a.teacherId && a.periodsPerWeek > 0
+        );
+        if (hasValidPrimary) {
+          next = next.map((m) =>
+            m.id !== changed.id &&
+            m.isMergedSubject &&
+            m.classId === changed.classId &&
+            m.mergedSubjectId === changed.subjectId
+              ? {
+                  ...m,
+                  mergedTeacherAssignments: changed.teacherAssignments.map(
+                    (ta) => ({ ...ta })
+                  ),
+                }
+              : m
+          );
+        }
+      }
+      return next;
+    }
+  }
+
+  for (const parent of next) {
+    if (
+      !parent.isMergedSubject ||
+      !parent.mergedSubjectId ||
+      parent.mergedSubjectId === parent.subjectId
+    ) {
+      continue;
+    }
+    const hasValidMerged = (parent.mergedTeacherAssignments ?? []).some(
+      (a) => a.teacherId && a.periodsPerWeek > 0
+    );
+    if (hasValidMerged) continue;
+    const standalone = next.find(
+      (x) =>
+        x.id !== parent.id &&
+        !x.isMergedSubject &&
+        x.classId === parent.classId &&
+        x.subjectId === parent.mergedSubjectId &&
+        x.teacherAssignments.some((a) => a.teacherId && a.periodsPerWeek > 0)
+    );
+    if (standalone) {
+      parent.mergedTeacherAssignments = standalone.teacherAssignments.map(
+        (ta) => ({ ...ta })
+      );
+    }
+  }
+  return next;
 }
 
 export function getSlotClockInterval(
@@ -299,11 +511,15 @@ export function generateSmartTimetable(params: {
     lockedPreservedCount++;
   }
 
+  const consumedStandaloneIds = getConsumedStandaloneMappingIds(mappings);
+
   // Compute teacher & class demand early so smart PK/Koko assignment also respects overall teacher load
   const teacherLoad = new Map<string, number>();
   const classLoad = new Map<string, number>();
 
-  for (const m of mappings) {
+  for (const rawMapping of mappings) {
+    if (consumedStandaloneIds.has(rawMapping.id)) continue;
+    const m = resolveEffectiveMappingForSchedule(rawMapping, mappings);
     const subj = subjectMap.get(m.subjectId);
     const periods = expandMappingToPeriods(m, subj);
     classLoad.set(m.classId, (classLoad.get(m.classId) ?? 0) + periods.length);
@@ -840,8 +1056,10 @@ export function generateSmartTimetable(params: {
   const blocks: TeachingBlock[] = [];
   let requestedPeriods = 0;
 
-  for (const m of mappings) {
-    if (lockedClassIds.has(m.classId)) continue;
+  for (const rawMapping of mappings) {
+    if (lockedClassIds.has(rawMapping.classId)) continue;
+    if (consumedStandaloneIds.has(rawMapping.id)) continue;
+    const m = resolveEffectiveMappingForSchedule(rawMapping, mappings);
     const subj = subjectMap.get(m.subjectId);
     if (!classMap.has(m.classId) || !subj) continue;
     const expanded = expandMappingToPeriods(m, subj);
@@ -877,65 +1095,89 @@ export function generateSmartTimetable(params: {
     if (remainingExpanded.length === 0) continue;
 
     const track = getTrackForCurriculum(m.curriculum);
-    const shouldPairDouble =
-      m.preferDoublePeriod ||
-      (m.curriculum === 'KP27' && remainingExpanded.length >= 2);
+    const targetBlockSize: 1 | 2 | 3 =
+      m.preferredBlockSize ?? (m.preferDoublePeriod ? 2 : 1);
+    const isMergedMapping = Boolean(m.isMergedSubject && m.mergedSubjectId);
+
+    const isSameGroup = (
+      a: (typeof remainingExpanded)[number],
+      b: (typeof remainingExpanded)[number]
+    ) =>
+      a.isCoTeaching === b.isCoTeaching &&
+      a.teacherIds.join(',') === b.teacherIds.join(',') &&
+      (a.primaryTeacherIds ?? []).join(',') ===
+        (b.primaryTeacherIds ?? []).join(',') &&
+      (a.mergedTeacherIds ?? []).join(',') ===
+        (b.mergedTeacherIds ?? []).join(',');
 
     let idx = 0;
     while (idx < remainingExpanded.length) {
       const curr = remainingExpanded[idx];
-      const next = remainingExpanded[idx + 1];
+      const next1 = remainingExpanded[idx + 1];
+      const next2 = remainingExpanded[idx + 2];
 
-      const canPair =
-        shouldPairDouble &&
-        next &&
-        curr.isCoTeaching === next.isCoTeaching &&
-        curr.teacherIds.join(',') === next.teacherIds.join(',') &&
-        (m.preferDoublePeriod || (m.curriculum === 'KP27' && idx === 0));
+      let blockLen: 1 | 2 | 3 = 1;
+      if (
+        targetBlockSize === 3 &&
+        next1 &&
+        next2 &&
+        isSameGroup(curr, next1) &&
+        isSameGroup(curr, next2)
+      ) {
+        blockLen = 3;
+      } else if (targetBlockSize >= 2 && next1 && isSameGroup(curr, next1)) {
+        blockLen = 2;
+      }
+
+      const primaryIds = curr.primaryTeacherIds ?? [];
+      const mergedIds = curr.mergedTeacherIds ?? [];
+      const hasPrimary = isMergedMapping ? primaryIds.length > 0 : true;
+      const hasMerged = isMergedMapping ? mergedIds.length > 0 : false;
+      const isBothMerged = isMergedMapping && hasPrimary && hasMerged;
+
+      const resolvedSubjectId =
+        isMergedMapping && hasMerged && !hasPrimary
+          ? m.mergedSubjectId!
+          : m.subjectId;
+      const resolvedTeacherIds = isBothMerged
+        ? curr.teacherIds
+        : isMergedMapping && hasMerged && !hasPrimary
+        ? mergedIds
+        : isMergedMapping
+        ? primaryIds
+        : curr.teacherIds;
+      const resolvedIsCoTeaching = isBothMerged
+        ? curr.isCoTeaching
+        : resolvedTeacherIds.length >= 2;
 
       const maxTeacherLoad = Math.max(
-        ...curr.teacherIds.map((tid) => teacherLoad.get(tid) ?? 0)
+        0,
+        ...resolvedTeacherIds.map((tid) => teacherLoad.get(tid) ?? 0)
       );
       const clsLoad = classLoad.get(m.classId) ?? 0;
 
-      if (canPair) {
-        blocks.push({
-          id: `${m.id}_b_${idx}`,
-          mappingId: m.id,
-          classId: m.classId,
-          track,
-          subjectId: m.subjectId,
-          teacherIds: curr.teacherIds,
-          curriculum: m.curriculum,
-          isCoTeaching: curr.isCoTeaching,
-          length: 2,
-          priorityScore:
-            (curr.isCoTeaching ? 500 : 0) +
-            200 +
-            maxTeacherLoad * 3 +
-            clsLoad * 2 +
-            (m.curriculum === 'KP27' ? 30 : 0),
-        });
-        idx += 2;
-      } else {
-        blocks.push({
-          id: `${m.id}_b_${idx}`,
-          mappingId: m.id,
-          classId: m.classId,
-          track,
-          subjectId: m.subjectId,
-          teacherIds: curr.teacherIds,
-          curriculum: m.curriculum,
-          isCoTeaching: curr.isCoTeaching,
-          length: 1,
-          priorityScore:
-            (curr.isCoTeaching ? 500 : 0) +
-            maxTeacherLoad * 3 +
-            clsLoad * 2 +
-            (m.curriculum === 'KP27' ? 20 : 0),
-        });
-        idx += 1;
-      }
+      blocks.push({
+        id: `${m.id}_b_${idx}`,
+        mappingId: m.id,
+        classId: m.classId,
+        track,
+        subjectId: resolvedSubjectId,
+        teacherIds: resolvedTeacherIds,
+        primaryTeacherIds: isBothMerged ? primaryIds : undefined,
+        mergedSubjectId: isBothMerged ? m.mergedSubjectId : undefined,
+        mergedTeacherIds: isBothMerged ? mergedIds : undefined,
+        curriculum: m.curriculum,
+        isCoTeaching: resolvedIsCoTeaching,
+        length: blockLen,
+        priorityScore:
+          (resolvedIsCoTeaching ? 500 : 0) +
+          (isBothMerged ? 150 : 0) +
+          (blockLen === 3 ? 350 : blockLen === 2 ? 200 : 0) +
+          maxTeacherLoad * 3 +
+          clsLoad * 2 +
+          (m.curriculum === 'KP27' ? 30 : 0),
+      });
+      idx += blockLen;
     }
   }
 
@@ -1026,6 +1268,15 @@ export function generateSmartTimetable(params: {
         mappingId: block.mappingId,
         subjectId: block.subjectId,
         teacherIds: [...block.teacherIds],
+        ...(block.primaryTeacherIds
+          ? { primaryTeacherIds: [...block.primaryTeacherIds] }
+          : {}),
+        ...(block.mergedSubjectId
+          ? { mergedSubjectId: block.mergedSubjectId }
+          : {}),
+        ...(block.mergedTeacherIds
+          ? { mergedTeacherIds: [...block.mergedTeacherIds] }
+          : {}),
         curriculum: block.curriculum,
         isCoTeaching: block.isCoTeaching,
         locked: false,
@@ -1059,6 +1310,26 @@ export function generateSmartTimetable(params: {
     const best = findBestPlacement(block);
     if (best) {
       placeBlock(block, best.day, best.period);
+    } else if (block.length === 3) {
+      // Split 3-block into 2 + 1 (and if 2 fails, split into 1 + 1)
+      const b2: TeachingBlock = { ...block, id: `${block.id}_p2`, length: 2 };
+      const b1: TeachingBlock = { ...block, id: `${block.id}_p1`, length: 1 };
+      const best2 = findBestPlacement(b2);
+      if (best2) {
+        placeBlock(b2, best2.day, best2.period);
+      } else {
+        const s1: TeachingBlock = { ...block, id: `${block.id}_s1`, length: 1 };
+        const s2: TeachingBlock = { ...block, id: `${block.id}_s2`, length: 1 };
+        const bs1 = findBestPlacement(s1);
+        if (bs1) placeBlock(s1, bs1.day, bs1.period);
+        else unplacedBlocks.push(s1);
+        const bs2 = findBestPlacement(s2);
+        if (bs2) placeBlock(s2, bs2.day, bs2.period);
+        else unplacedBlocks.push(s2);
+      }
+      const best1 = findBestPlacement(b1);
+      if (best1) placeBlock(b1, best1.day, best1.period);
+      else unplacedBlocks.push(b1);
     } else if (block.length === 2) {
       const s1: TeachingBlock = { ...block, id: `${block.id}_s1`, length: 1 };
       const s2: TeachingBlock = { ...block, id: `${block.id}_s2`, length: 1 };
@@ -1191,6 +1462,9 @@ export function generateSmartTimetable(params: {
             track: blockerTrack,
             subjectId: blockerSlot.subjectId,
             teacherIds: blockerSlot.teacherIds,
+            primaryTeacherIds: blockerSlot.primaryTeacherIds,
+            mergedSubjectId: blockerSlot.mergedSubjectId,
+            mergedTeacherIds: blockerSlot.mergedTeacherIds,
             curriculum: blockerSlot.curriculum,
             isCoTeaching: blockerSlot.isCoTeaching,
             length: 1,
@@ -1265,7 +1539,9 @@ export function generateSmartTimetable(params: {
     KSSM: new Set(),
   };
 
-  for (const m of mappings) {
+  for (const rawMapping of mappings) {
+    if (consumedStandaloneIds.has(rawMapping.id)) continue;
+    const m = resolveEffectiveMappingForSchedule(rawMapping, mappings);
     const subj = subjectMap.get(m.subjectId);
     const periodsCount = expandMappingToPeriods(m, subj).length;
     const isCo =
@@ -1585,6 +1861,14 @@ export function generateDailyRelief(params: {
         assignedReliefIntervals.set(chosen.id, relList);
       }
 
+      const isMergedSubjectTeacher =
+        Boolean(slot.mergedSubjectId) &&
+        Boolean(slot.mergedTeacherIds?.includes(absentTid)) &&
+        !(slot.primaryTeacherIds?.includes(absentTid) ?? false);
+      const effectiveSubjectId = isMergedSubjectTeacher
+        ? slot.mergedSubjectId!
+        : slot.subjectId;
+
       assignments.push({
         id: `rel_${date}_${slot.id}_${absentTid}`,
         date,
@@ -1594,13 +1878,14 @@ export function generateDailyRelief(params: {
         periodIndex: slot.periodIndex,
         timeLabel: iv.label,
         curriculum: slot.curriculum,
-        subjectId: slot.subjectId,
+        subjectId: effectiveSubjectId,
         absentTeacherId: absentTid,
         reliefTeacherId: chosen ? chosen.id : null,
-        note:
-          presentCoTeachers.length > 0
-            ? 'Co-Teaching (rakan guru masih hadir)'
-            : undefined,
+        note: slot.mergedSubjectId
+          ? 'Subjek Merge (guru pasangan masih mengajar)'
+          : presentCoTeachers.length > 0
+          ? 'Co-Teaching (rakan guru masih hadir)'
+          : undefined,
       });
     }
   }
