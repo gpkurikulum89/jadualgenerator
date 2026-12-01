@@ -1067,7 +1067,9 @@ export function exportTeacherTimetablePDF(
     doc.setFontSize(14);
     doc.text(teacher.name.toUpperCase(), 148.5, 22.5, { align: 'center' });
 
-    const hasSplitHeader = teacherColumns.some((c) => c.isTwin || c.isRehat);
+    const hasSplitHeader = teacherColumns.some(
+      (c) => c.isTwin || (c.isRehat && Boolean(c.rehatSecondaryLabel))
+    );
 
     type HeadCellDef =
       | string
@@ -1087,6 +1089,15 @@ export function exportTeacherTimetablePDF(
           [
             '',
             ...teacherColumns.map((col) => {
+              if (col.isRehat) {
+                const kpStart = formatTimeNoLeadingZero(
+                  col.rehatKp27Start ?? col.start
+                );
+                const kpEnd = formatTimeNoLeadingZero(
+                  col.rehatKp27End ?? col.end
+                );
+                return `KP27\n${kpStart}-${kpEnd}`;
+              }
               const startStr = formatTimeNoLeadingZero(col.start);
               const endStr = formatTimeNoLeadingZero(col.end);
               return `${col.periodNumber}\n${startStr}-${endStr}`;
@@ -1115,7 +1126,7 @@ export function exportTeacherTimetablePDF(
             },
           });
           i++;
-        } else if (col.isRehat) {
+        } else if (col.isRehat && col.rehatSecondaryLabel) {
           const kpStart = formatTimeNoLeadingZero(
             col.rehatKp27Start ?? col.start
           );
@@ -1126,6 +1137,15 @@ export function exportTeacherTimetablePDF(
               fontSize: 5.3,
               cellPadding: { top: 0.5, bottom: 0.5, left: 0.2, right: 0.2 },
             },
+          });
+        } else if (col.isRehat) {
+          const kpStart = formatTimeNoLeadingZero(
+            col.rehatKp27Start ?? col.start
+          );
+          const kpEnd = formatTimeNoLeadingZero(col.rehatKp27End ?? col.end);
+          row1.push({
+            content: `KP27\n${kpStart}-${kpEnd}`,
+            rowSpan: 2,
           });
         } else {
           const startStr = formatTimeNoLeadingZero(col.start);
@@ -1138,7 +1158,10 @@ export function exportTeacherTimetablePDF(
       }
 
       const row2: HeadCellDef[] = teacherColumns
-        .filter((col) => col.isTwin || col.isRehat)
+        .filter(
+          (col) =>
+            col.isTwin || (col.isRehat && Boolean(col.rehatSecondaryLabel))
+        )
         .map((col) => {
           if (col.isRehat) {
             const secStart = formatTimeNoLeadingZero(
@@ -1148,7 +1171,7 @@ export function exportTeacherTimetablePDF(
               col.rehatSecondaryEnd ?? col.end
             );
             return {
-              content: `${col.rehatSecondaryLabel ?? 'KSSR'}\n${secStart}-${secEnd}`,
+              content: `${col.rehatSecondaryLabel}\n${secStart}-${secEnd}`,
               styles: {
                 fontSize: 5.3,
                 cellPadding: { top: 0.5, bottom: 0.5, left: 0.2, right: 0.2 },
@@ -1542,7 +1565,9 @@ export function exportTimetableExcel(ctx: ExportContext): void {
       'Hari',
       ...tCols.map((col) =>
         col.isRehat
-          ? `REHAT (KP27: ${col.rehatKp27Start ?? col.start}-${col.rehatKp27End ?? col.end} / ${col.rehatSecondaryLabel ?? 'KSSR'}: ${col.rehatSecondaryStart ?? col.start}-${col.rehatSecondaryEnd ?? col.end})`
+          ? col.rehatSecondaryLabel
+            ? `REHAT (KP27: ${col.rehatKp27Start ?? col.start}-${col.rehatKp27End ?? col.end} / ${col.rehatSecondaryLabel}: ${col.rehatSecondaryStart ?? col.start}-${col.rehatSecondaryEnd ?? col.end})`
+            : `REHAT (KP27: ${col.rehatKp27Start ?? col.start}-${col.rehatKp27End ?? col.end})`
           : `Slot ${col.periodNumber} (${col.start}-${col.end})`
       ),
     ]);

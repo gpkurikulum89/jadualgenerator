@@ -592,7 +592,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               });
 
               const hasSplitHeader = teacherColumns.some(
-                (c) => c.isTwin || c.isRehat
+                (c) =>
+                  c.isTwin || (c.isRehat && Boolean(c.rehatSecondaryLabel))
               );
 
               return (
@@ -674,7 +675,10 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       </th>
                                     );
                                     i++;
-                                  } else if (col.isRehat) {
+                                  } else if (
+                                    col.isRehat &&
+                                    col.rehatSecondaryLabel
+                                  ) {
                                     cells.push(
                                       <th
                                         key={`${col.key}_top`}
@@ -684,6 +688,27 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                           KP27
                                         </div>
                                         <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
+                                          {formatCompactTime(
+                                            col.rehatKp27Start ?? col.start
+                                          )}
+                                          -
+                                          {formatCompactTime(
+                                            col.rehatKp27End ?? col.end
+                                          )}
+                                        </div>
+                                      </th>
+                                    );
+                                  } else if (col.isRehat) {
+                                    cells.push(
+                                      <th
+                                        key={col.key}
+                                        rowSpan={2}
+                                        className="border border-black py-1 px-0.5 bg-white overflow-hidden align-middle"
+                                      >
+                                        <div className="text-[9.5px] font-extrabold leading-tight">
+                                          KP27
+                                        </div>
+                                        <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
                                           {formatCompactTime(
                                             col.rehatKp27Start ?? col.start
                                           )}
@@ -717,7 +742,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                             </tr>
                             <tr>
                               {teacherColumns
-                                .filter((col) => col.isTwin || col.isRehat)
+                                .filter(
+                                  (col) =>
+                                    col.isTwin ||
+                                    (col.isRehat &&
+                                      Boolean(col.rehatSecondaryLabel))
+                                )
                                 .map((col) =>
                                   col.isRehat ? (
                                     <th
@@ -725,7 +755,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
                                     >
                                       <div className="text-[8.5px] font-extrabold leading-tight">
-                                        {col.rehatSecondaryLabel ?? 'KSSR'}
+                                        {col.rehatSecondaryLabel}
                                       </div>
                                       <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
                                         {formatCompactTime(
@@ -760,11 +790,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 className="border border-black py-1 px-0.5 bg-white overflow-hidden align-middle"
                               >
                                 <div className="text-xs font-extrabold leading-tight">
-                                  {col.periodNumber}
+                                  {col.isRehat ? 'KP27' : col.periodNumber}
                                 </div>
                                 <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
-                                  {formatCompactTime(col.start)}-
-                                  {formatCompactTime(col.end)}
+                                  {col.isRehat
+                                    ? `${formatCompactTime(col.rehatKp27Start ?? col.start)}-${formatCompactTime(col.rehatKp27End ?? col.end)}`
+                                    : `${formatCompactTime(col.start)}-${formatCompactTime(col.end)}`}
                                 </div>
                               </th>
                             ))}

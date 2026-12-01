@@ -199,7 +199,11 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
-                    {teacherColumns.some((c) => c.isTwin || c.isRehat) ? (
+                    {teacherColumns.some(
+                      (c) =>
+                        c.isTwin ||
+                        (c.isRehat && Boolean(c.rehatSecondaryLabel))
+                    ) ? (
                       <>
                         <tr className="bg-teal-700 text-white">
                           <th
@@ -232,7 +236,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   </th>
                                 );
                                 i++;
-                              } else if (col.isRehat) {
+                              } else if (col.isRehat && col.rehatSecondaryLabel) {
                                 cells.push(
                                   <th
                                     key={`${col.key}_top`}
@@ -240,6 +244,22 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   >
                                     <div className="text-[10.5px] leading-tight">
                                       KP27
+                                    </div>
+                                    <div className="text-[9.5px] font-mono-tabular font-normal whitespace-nowrap text-amber-50">
+                                      {col.rehatKp27Start ?? col.start}-
+                                      {col.rehatKp27End ?? col.end}
+                                    </div>
+                                  </th>
+                                );
+                              } else if (col.isRehat) {
+                                cells.push(
+                                  <th
+                                    key={col.key}
+                                    rowSpan={2}
+                                    className="px-1.5 py-2 text-center font-bold bg-amber-500 border-r border-amber-400 w-[92px] min-w-[92px] align-middle"
+                                  >
+                                    <div className="text-[10.5px] leading-tight">
+                                      REHAT (KP27)
                                     </div>
                                     <div className="text-[9.5px] font-mono-tabular font-normal whitespace-nowrap text-amber-50">
                                       {col.rehatKp27Start ?? col.start}-
@@ -269,7 +289,11 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                         </tr>
                         <tr className="bg-teal-700 text-white">
                           {teacherColumns
-                            .filter((col) => col.isTwin || col.isRehat)
+                            .filter(
+                              (col) =>
+                                col.isTwin ||
+                                (col.isRehat && Boolean(col.rehatSecondaryLabel))
+                            )
                             .map((col) =>
                               col.isRehat ? (
                                 <th
@@ -277,7 +301,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   className="px-1.5 py-1 text-center font-bold bg-amber-600 border-r border-amber-400 w-[92px] min-w-[92px] align-middle"
                                 >
                                   <div className="text-[10.5px] leading-tight">
-                                    {col.rehatSecondaryLabel ?? 'KSSR'}
+                                    {col.rehatSecondaryLabel}
                                   </div>
                                   <div className="text-[9.5px] font-mono-tabular font-normal whitespace-nowrap text-amber-50">
                                     {col.rehatSecondaryStart ?? col.start}-
@@ -307,13 +331,25 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                         {teacherColumns.map((col) => (
                           <th
                             key={col.key}
-                            className="px-1.5 py-2 text-center font-bold border-r border-teal-600 min-w-[78px]"
+                            className={`px-1.5 py-2 text-center font-bold border-r ${
+                              col.isRehat
+                                ? 'bg-amber-500 border-amber-400 w-[92px] min-w-[92px]'
+                                : 'border-teal-600 min-w-[78px]'
+                            }`}
                           >
                             <div className="text-[11px]">
-                              Slot {col.periodNumber}
+                              {col.isRehat
+                                ? 'REHAT (KP27)'
+                                : `Slot ${col.periodNumber}`}
                             </div>
-                            <div className="text-[9.5px] font-mono-tabular font-normal whitespace-nowrap text-teal-100">
-                              {col.start}-{col.end}
+                            <div
+                              className={`text-[9.5px] font-mono-tabular font-normal whitespace-nowrap ${
+                                col.isRehat ? 'text-amber-50' : 'text-teal-100'
+                              }`}
+                            >
+                              {col.isRehat
+                                ? `${col.rehatKp27Start ?? col.start}-${col.rehatKp27End ?? col.end}`
+                                : `${col.start}-${col.end}`}
                             </div>
                           </th>
                         ))}

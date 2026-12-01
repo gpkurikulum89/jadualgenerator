@@ -307,8 +307,17 @@ export function buildTeacherDisplayColumns(params: {
 
   const kp27RehatPeriod = kp27Periods.find((p) => p.kind === 'rehat');
   const kssrRehatPeriod = kssrPeriods.find((p) => p.kind === 'rehat');
-  const secondaryRehatLabel: 'KSSR' | 'KSSM' =
-    settings.schoolLevel === 'rendah' ? 'KSSR' : 'KSSM';
+  const allClasses = Array.from(classMap.values());
+  const hasKssrOrKssmClass =
+    allClasses.length === 0 ||
+    allClasses.some(
+      (c) => c.defaultCurriculum === 'KSSR' || c.defaultCurriculum === 'KSSM'
+    );
+  const secondaryRehatLabel: 'KSSR' | 'KSSM' | undefined = hasKssrOrKssmClass
+    ? settings.schoolLevel === 'rendah'
+      ? 'KSSR'
+      : 'KSSM'
+    : undefined;
 
   const columns: TeacherDisplayColumn[] = [];
 
@@ -328,6 +337,7 @@ export function buildTeacherDisplayColumns(params: {
     if (isRehatDef) {
       const rKp27 = (kp27?.kind === 'rehat' ? kp27 : kp27RehatPeriod) ?? fallback;
       const rSec = (kssr?.kind === 'rehat' ? kssr : kssrRehatPeriod) ?? fallback;
+      const isDualRehat = Boolean(secondaryRehatLabel);
       columns.push({
         key: `${pIdx}_rehat`,
         periodIndex: pIdx,
@@ -335,14 +345,16 @@ export function buildTeacherDisplayColumns(params: {
         subKind: 'single',
         isTwin: false,
         isRehat: true,
-        start: rSec.start,
-        end: rSec.end,
-        durationMinutes: rSec.durationMinutes,
+        start: isDualRehat ? rSec.start : rKp27.start,
+        end: isDualRehat ? rSec.end : rKp27.end,
+        durationMinutes: isDualRehat
+          ? rSec.durationMinutes
+          : rKp27.durationMinutes,
         rehatKp27Start: rKp27.start,
         rehatKp27End: rKp27.end,
         rehatSecondaryLabel: secondaryRehatLabel,
-        rehatSecondaryStart: rSec.start,
-        rehatSecondaryEnd: rSec.end,
+        rehatSecondaryStart: isDualRehat ? rSec.start : undefined,
+        rehatSecondaryEnd: isDualRehat ? rSec.end : undefined,
         matchesSlot: () => false,
       });
       continue;
