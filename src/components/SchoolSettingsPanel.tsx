@@ -421,10 +421,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   ): string => {
     if (kind === 'pembentukan_karakter') {
       return (
-        trackSubjects.find(
-          (s) =>
-            s.code.trim().toUpperCase() === 'PK' ||
-            s.name.toLowerCase().includes('pembentukan karakter')
+        trackSubjects.find((s) =>
+          s.name.toLowerCase().includes('pembentukan karakter')
         )?.id ?? ''
       );
     }

@@ -567,7 +567,10 @@ export function generateSmartTimetable(params: {
       const n = subj.name.toLowerCase();
       const c = subj.code.toLowerCase();
       if (kind === 'pembentukan_karakter') {
-        return n.includes('karakter') || c === 'pk';
+        return (
+          n.includes('pembentukan karakter') ||
+          (n.includes('karakter') && !n.includes('kesihatan'))
+        );
       }
       if (kind === 'literasi') {
         return n.includes('literasi') || c === 'lit';

@@ -591,7 +591,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 kssrPeriods,
               });
 
-              const hasTwinCols = teacherColumns.some((c) => c.isTwin);
+              const hasSplitHeader = teacherColumns.some(
+                (c) => c.isTwin || c.isRehat
+              );
 
               return (
                 <div className="print-paper bg-white text-black mx-auto max-w-[1040px] p-6 sm:p-8 shadow-lg border border-slate-300 rounded-xs">
@@ -632,12 +634,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                         {teacherColumns.map((col) => (
                           <col
                             key={col.key}
-                            className={col.isRehat ? 'w-[52px]' : undefined}
+                            className={col.isRehat ? 'w-[66px]' : undefined}
                           />
                         ))}
                       </colgroup>
                       <thead>
-                        {hasTwinCols ? (
+                        {hasSplitHeader ? (
                           <>
                             <tr>
                               <th
@@ -672,33 +674,40 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       </th>
                                     );
                                     i++;
+                                  } else if (col.isRehat) {
+                                    cells.push(
+                                      <th
+                                        key={`${col.key}_top`}
+                                        className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
+                                      >
+                                        <div className="text-[8.5px] font-extrabold leading-tight">
+                                          KP27
+                                        </div>
+                                        <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
+                                          {formatCompactTime(
+                                            col.rehatKp27Start ?? col.start
+                                          )}
+                                          -
+                                          {formatCompactTime(
+                                            col.rehatKp27End ?? col.end
+                                          )}
+                                        </div>
+                                      </th>
+                                    );
                                   } else {
                                     cells.push(
                                       <th
                                         key={col.key}
                                         rowSpan={2}
-                                        className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
-                                          col.isRehat ? 'w-[52px]' : ''
-                                        }`}
+                                        className="border border-black py-1 px-0.5 bg-white overflow-hidden align-middle"
                                       >
                                         <div className="text-xs font-extrabold leading-tight">
-                                          {col.isRehat ? 'R' : col.periodNumber}
+                                          {col.periodNumber}
                                         </div>
-                                        {col.isRehat ? (
-                                          <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
-                                            <div>
-                                              {formatCompactTime(col.start)} -
-                                            </div>
-                                            <div>
-                                              {formatCompactTime(col.end)}
-                                            </div>
-                                          </div>
-                                        ) : (
-                                          <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
-                                            {formatCompactTime(col.start)}-
-                                            {formatCompactTime(col.end)}
-                                          </div>
-                                        )}
+                                        <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                          {formatCompactTime(col.start)}-
+                                          {formatCompactTime(col.end)}
+                                        </div>
                                       </th>
                                     );
                                   }
@@ -708,18 +717,38 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                             </tr>
                             <tr>
                               {teacherColumns
-                                .filter((col) => col.isTwin)
-                                .map((col) => (
-                                  <th
-                                    key={`${col.key}_time`}
-                                    className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
-                                  >
-                                    <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
-                                      {formatCompactTime(col.start)}-
-                                      {formatCompactTime(col.end)}
-                                    </div>
-                                  </th>
-                                ))}
+                                .filter((col) => col.isTwin || col.isRehat)
+                                .map((col) =>
+                                  col.isRehat ? (
+                                    <th
+                                      key={`${col.key}_bottom`}
+                                      className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
+                                    >
+                                      <div className="text-[8.5px] font-extrabold leading-tight">
+                                        {col.rehatSecondaryLabel ?? 'KSSR'}
+                                      </div>
+                                      <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
+                                        {formatCompactTime(
+                                          col.rehatSecondaryStart ?? col.start
+                                        )}
+                                        -
+                                        {formatCompactTime(
+                                          col.rehatSecondaryEnd ?? col.end
+                                        )}
+                                      </div>
+                                    </th>
+                                  ) : (
+                                    <th
+                                      key={`${col.key}_time`}
+                                      className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
+                                    >
+                                      <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
+                                        {formatCompactTime(col.start)}-
+                                        {formatCompactTime(col.end)}
+                                      </div>
+                                    </th>
+                                  )
+                                )}
                             </tr>
                           </>
                         ) : (
@@ -728,24 +757,15 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                             {teacherColumns.map((col) => (
                               <th
                                 key={col.key}
-                                className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
-                                  col.isRehat ? 'w-[52px]' : ''
-                                }`}
+                                className="border border-black py-1 px-0.5 bg-white overflow-hidden align-middle"
                               >
                                 <div className="text-xs font-extrabold leading-tight">
-                                  {col.isRehat ? 'R' : col.periodNumber}
+                                  {col.periodNumber}
                                 </div>
-                                {col.isRehat ? (
-                                  <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
-                                    <div>{formatCompactTime(col.start)} -</div>
-                                    <div>{formatCompactTime(col.end)}</div>
-                                  </div>
-                                ) : (
-                                  <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
-                                    {formatCompactTime(col.start)}-
-                                    {formatCompactTime(col.end)}
-                                  </div>
-                                )}
+                                <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                  {formatCompactTime(col.start)}-
+                                  {formatCompactTime(col.end)}
+                                </div>
                               </th>
                             ))}
                           </tr>

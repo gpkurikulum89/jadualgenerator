@@ -221,6 +221,11 @@ export interface TeacherDisplayColumn {
   end: string;
   durationMinutes: number;
   pkLabel?: string;
+  rehatKp27Start?: string;
+  rehatKp27End?: string;
+  rehatSecondaryLabel?: 'KSSR' | 'KSSM';
+  rehatSecondaryStart?: string;
+  rehatSecondaryEnd?: string;
   matchesSlot: (slot: TimetableSlot) => boolean;
 }
 
@@ -232,9 +237,9 @@ export function isPembentukanKarakterSlot(
   if (!slot.subjectId) return false;
   const subj = subjectMap.get(slot.subjectId);
   if (!subj) return false;
-  const code = subj.code.trim().toUpperCase();
   const name = subj.name.trim().toLowerCase();
-  return code === 'PK' || name.includes('pembentukan karakter');
+  // Short code 'PK' commonly denotes Pendidikan Kesihatan, NOT Pembentukan Karakter.
+  return name.includes('pembentukan karakter');
 }
 
 export function getCustomPkTimeForSlot(
@@ -300,6 +305,11 @@ export function buildTeacherDisplayColumns(params: {
       ? kssrPeriods
       : kp27Periods;
 
+  const kp27RehatPeriod = kp27Periods.find((p) => p.kind === 'rehat');
+  const kssrRehatPeriod = kssrPeriods.find((p) => p.kind === 'rehat');
+  const secondaryRehatLabel: 'KSSR' | 'KSSM' =
+    settings.schoolLevel === 'rendah' ? 'KSSR' : 'KSSM';
+
   const columns: TeacherDisplayColumn[] = [];
 
   for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
@@ -316,6 +326,8 @@ export function buildTeacherDisplayColumns(params: {
       slotsAtP.length === 0;
 
     if (isRehatDef) {
+      const rKp27 = (kp27?.kind === 'rehat' ? kp27 : kp27RehatPeriod) ?? fallback;
+      const rSec = (kssr?.kind === 'rehat' ? kssr : kssrRehatPeriod) ?? fallback;
       columns.push({
         key: `${pIdx}_rehat`,
         periodIndex: pIdx,
@@ -323,9 +335,14 @@ export function buildTeacherDisplayColumns(params: {
         subKind: 'single',
         isTwin: false,
         isRehat: true,
-        start: fallback.start,
-        end: fallback.end,
-        durationMinutes: fallback.durationMinutes,
+        start: rSec.start,
+        end: rSec.end,
+        durationMinutes: rSec.durationMinutes,
+        rehatKp27Start: rKp27.start,
+        rehatKp27End: rKp27.end,
+        rehatSecondaryLabel: secondaryRehatLabel,
+        rehatSecondaryStart: rSec.start,
+        rehatSecondaryEnd: rSec.end,
         matchesSlot: () => false,
       });
       continue;
