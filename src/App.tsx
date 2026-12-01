@@ -1106,6 +1106,7 @@ export default function App() {
               subjects={state.subjects}
               teachers={state.teachers}
               classes={state.classes}
+              mappings={state.mappings}
               onUpdateSettings={handleUpdateSettings}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}

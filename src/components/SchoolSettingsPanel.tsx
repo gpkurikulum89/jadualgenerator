@@ -8,6 +8,7 @@ import {
   SchoolSettings,
   SlotKind,
   Subject,
+  SubjectMapping,
   Teacher,
   ThemeMode,
 } from '../types/timetable';
@@ -45,6 +46,7 @@ interface SchoolSettingsPanelProps {
   subjects: Subject[];
   teachers: Teacher[];
   classes: SchoolClass[];
+  mappings: SubjectMapping[];
   onUpdateSettings: (next: SchoolSettings) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
@@ -102,6 +104,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   subjects,
   teachers,
   classes,
+  mappings,
   onUpdateSettings,
   onExportBackup,
   onImportBackup,
@@ -127,7 +130,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   const [lockTeacherIds, setLockTeacherIds] = useState<string[]>([]);
   const [lockTeacherMode, setLockTeacherMode] = useState<'agihan' | 'co_teaching'>('agihan');
   const [lockClassIds, setLockClassIds] = useState<string[]>([]);
-  const [lockPkPreset, setLockPkPreset] = useState<string>('');
+  const [showAllLockTeachers, setShowAllLockTeachers] = useState<boolean>(false);
 
   const [logoError, setLogoError] = useState<string | null>(null);
 
@@ -406,6 +409,77 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
     return filtered.length > 0 ? filtered : validSubjects;
   };
 
+  const getDefaultSubjectIdForKind = (
+    kind:
+      | 'perhimpunan'
+      | 'pdp'
+      | 'pembentukan_karakter'
+      | 'kokurikulum'
+      | 'literasi'
+      | 'numerasi',
+    trackSubjects: Subject[]
+  ): string => {
+    if (kind === 'pembentukan_karakter') {
+      return (
+        trackSubjects.find(
+          (s) =>
+            s.code.trim().toUpperCase() === 'PK' ||
+            s.name.toLowerCase().includes('pembentukan karakter')
+        )?.id ?? ''
+      );
+    }
+    if (kind === 'literasi') {
+      return (
+        trackSubjects.find(
+          (s) =>
+            s.code.trim().toUpperCase() === 'LIT' ||
+            s.name.toLowerCase().includes('literasi')
+        )?.id ?? ''
+      );
+    }
+    if (kind === 'numerasi') {
+      return (
+        trackSubjects.find(
+          (s) =>
+            s.code.trim().toUpperCase() === 'NUM' ||
+            s.name.toLowerCase().includes('numerasi')
+        )?.id ?? ''
+      );
+    }
+    if (kind === 'kokurikulum') {
+      return (
+        trackSubjects.find(
+          (s) =>
+            s.code.trim().toUpperCase() === 'KOKO' ||
+            s.name.toLowerCase().includes('kokurikulum')
+        )?.id ?? ''
+      );
+    }
+    return trackSubjects[0]?.id ?? '';
+  };
+
+  const getMappedTeacherIdsForSubject = (subjectId: string): string[] => {
+    if (!subjectId) return [];
+    const seen = new Set<string>();
+    for (const m of mappings) {
+      if (m.subjectId === subjectId) {
+        for (const ta of m.teacherAssignments) {
+          if (ta.teacherId && ta.periodsPerWeek > 0) {
+            seen.add(ta.teacherId);
+          }
+        }
+      }
+      if (m.isMergedSubject && m.mergedSubjectId === subjectId) {
+        for (const ta of m.mergedTeacherAssignments ?? []) {
+          if (ta.teacherId && ta.periodsPerWeek > 0) {
+            seen.add(ta.teacherId);
+          }
+        }
+      }
+    }
+    return Array.from(seen);
+  };
+
   const openLockModal = (
     track: ScheduleTrack,
     slotIndex: number,
@@ -461,7 +535,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
     setEditingLockModal({ track, slotIndex });
     setLockDayKey(safeDayKey);
     setLockKind(resolvedKind);
-    setLockSubjectId(existing?.subjectId ?? trackSubjects[0]?.id ?? '');
+    setLockSubjectId(
+      existing?.subjectId ?? getDefaultSubjectIdForKind(resolvedKind, trackSubjects)
+    );
     setLockTeacherIds(
       resolvedKind === 'kokurikulum'
         ? []
@@ -477,11 +553,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           : 'co_teaching')
     );
     setLockClassIds(existing?.classIds ?? slot?.defaultClassIds ?? []);
-    setLockPkPreset(
-      existing?.pkDurationMinutes
-        ? `${existing.pkDurationMinutes}:${existing.pkAlign ?? 'end'}`
-        : ''
-    );
+    setShowAllLockTeachers(false);
   };
 
   const handleMaxSlotsForDayChange = (
@@ -558,20 +630,6 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             lockKind === 'kokurikulum' && lockClassIds.length > 0
               ? lockClassIds
               : undefined,
-          ...(lockKind === 'pembentukan_karakter' && lockPkPreset
-            ? (() => {
-                const [durStr, alignStr] = lockPkPreset.split(':');
-                const dur = Number(durStr);
-                return Number.isFinite(dur) && dur > 0
-                  ? {
-                      pkDurationMinutes: dur,
-                      pkAlign: (alignStr === 'start' ? 'start' : 'end') as
-                        | 'start'
-                        | 'end',
-                    }
-                  : {};
-              })()
-            : {}),
         };
         const syncDefaultTeachers =
           (lockDayKey === -1 &&
@@ -1504,11 +1562,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                             : 'co_teaching')
                       );
                       setLockClassIds(existing.classIds ?? []);
-                      setLockPkPreset(
-                        existing.pkDurationMinutes
-                          ? `${existing.pkDurationMinutes}:${existing.pkAlign ?? 'end'}`
-                          : ''
-                      );
+                      setShowAllLockTeachers(false);
+                    } else {
+                      setShowAllLockTeachers(false);
                     }
                   }}
                   className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
@@ -1532,7 +1588,10 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       type="radio"
                       name="lockKind"
                       checked={lockKind === 'perhimpunan'}
-                      onChange={() => setLockKind('perhimpunan')}
+                      onChange={() => {
+                        setLockKind('perhimpunan');
+                        setShowAllLockTeachers(false);
+                      }}
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1549,7 +1608,15 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       type="radio"
                       name="lockKind"
                       checked={lockKind === 'pembentukan_karakter'}
-                      onChange={() => setLockKind('pembentukan_karakter')}
+                      onChange={() => {
+                        setLockKind('pembentukan_karakter');
+                        const defSubj = getDefaultSubjectIdForKind(
+                          'pembentukan_karakter',
+                          modalSubjects
+                        );
+                        if (defSubj) setLockSubjectId(defSubj);
+                        setShowAllLockTeachers(false);
+                      }}
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1566,7 +1633,15 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       type="radio"
                       name="lockKind"
                       checked={lockKind === 'literasi'}
-                      onChange={() => setLockKind('literasi')}
+                      onChange={() => {
+                        setLockKind('literasi');
+                        const defSubj = getDefaultSubjectIdForKind(
+                          'literasi',
+                          modalSubjects
+                        );
+                        if (defSubj) setLockSubjectId(defSubj);
+                        setShowAllLockTeachers(false);
+                      }}
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1583,7 +1658,15 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       type="radio"
                       name="lockKind"
                       checked={lockKind === 'numerasi'}
-                      onChange={() => setLockKind('numerasi')}
+                      onChange={() => {
+                        setLockKind('numerasi');
+                        const defSubj = getDefaultSubjectIdForKind(
+                          'numerasi',
+                          modalSubjects
+                        );
+                        if (defSubj) setLockSubjectId(defSubj);
+                        setShowAllLockTeachers(false);
+                      }}
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1603,6 +1686,12 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       onChange={() => {
                         setLockKind('kokurikulum');
                         setLockTeacherIds([]);
+                        const defSubj = getDefaultSubjectIdForKind(
+                          'kokurikulum',
+                          modalSubjects
+                        );
+                        if (defSubj) setLockSubjectId(defSubj);
+                        setShowAllLockTeachers(false);
                       }}
                     />
                     <div>
@@ -1620,7 +1709,13 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       type="radio"
                       name="lockKind"
                       checked={lockKind === 'pdp'}
-                      onChange={() => setLockKind('pdp')}
+                      onChange={() => {
+                        setLockKind('pdp');
+                        if (!lockSubjectId && modalSubjects[0]?.id) {
+                          setLockSubjectId(modalSubjects[0].id);
+                        }
+                        setShowAllLockTeachers(false);
+                      }}
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1661,7 +1756,10 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                         )}
                         <select
                           value={lockSubjectId}
-                          onChange={(e) => setLockSubjectId(e.target.value)}
+                          onChange={(e) => {
+                            setLockSubjectId(e.target.value);
+                            setShowAllLockTeachers(false);
+                          }}
                           className="flex-1 px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
                         >
                           {lockKind === 'pembentukan_karakter' && (
@@ -1687,132 +1785,176 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                   </div>
 
                   {/* Teacher Tagging is shown for PdP, PK, Literasi, Numerasi — NOT Kokurikulum */}
-                  {teachers.length > 0 && lockKind !== 'kokurikulum' && (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                          Tagging Guru ({lockTeacherIds.length} dipilih)
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setLockTeacherIds([])}
-                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          Kosongkan (Ikut Pemetaan)
-                        </button>
-                      </div>
+                  {teachers.length > 0 && lockKind !== 'kokurikulum' && (() => {
+                    const mappedTeacherIdSet = new Set(
+                      getMappedTeacherIdsForSubject(lockSubjectId)
+                    );
+                    const hasMapped = mappedTeacherIdSet.size > 0;
+                    const mappedTeachers = teachers.filter((t) =>
+                      mappedTeacherIdSet.has(t.id)
+                    );
+                    const otherTeachers = teachers.filter(
+                      (t) => !mappedTeacherIdSet.has(t.id)
+                    );
+                    const displayedTeachers =
+                      hasMapped && !showAllLockTeachers
+                        ? [
+                            ...mappedTeachers,
+                            ...otherTeachers.filter((t) =>
+                              lockTeacherIds.includes(t.id)
+                            ),
+                          ]
+                        : hasMapped
+                        ? [...mappedTeachers, ...otherTeachers]
+                        : teachers;
+                    const selectedSubjObj = lockSubjectId
+                      ? subjectMap.get(lockSubjectId)
+                      : undefined;
 
-                      <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
-                        {teachers.map((t) => {
-                          const checked = lockTeacherIds.includes(t.id);
-                          return (
-                            <label
-                              key={t.id}
-                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                                checked
-                                  ? 'bg-white dark:bg-slate-900 border-blue-400 text-slate-900 dark:text-white font-semibold'
-                                  : 'bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() =>
-                                  setLockTeacherIds((prev) =>
-                                    checked
-                                      ? prev.filter((id) => id !== t.id)
-                                      : [...prev, t.id]
+                    return (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Tagging Guru ({lockTeacherIds.length} dipilih)
+                          </label>
+                          <div className="flex items-center gap-2.5">
+                            {hasMapped && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLockTeacherIds(
+                                    mappedTeachers.map((t) => t.id)
                                   )
                                 }
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                              />
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: t.avatarColor }}
-                              />
-                              <span className="truncate">
-                                {t.name} ({t.code})
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
+                                className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                              >
+                                Pilih Semua Dipetakan
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setLockTeacherIds([])}
+                              className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              Kosongkan (Ikut Pemetaan)
+                            </button>
+                          </div>
+                        </div>
 
-                      {lockTeacherIds.length >= 2 &&
-                        (lockKind === 'pembentukan_karakter' ||
-                          lockKind === 'literasi' ||
-                          lockKind === 'numerasi') && (
-                          <div className="pt-1 space-y-1.5 border-t border-slate-200 dark:border-slate-700">
-                            <span className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                              Susunan Guru Berbilang:
+                        {hasMapped && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-indigo-800 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-lg px-2.5 py-1.5">
+                            <span>
+                              Memaparkan <strong>{mappedTeachers.length} guru</strong> yang telah dipetakan untuk{' '}
+                              <strong>
+                                {selectedSubjObj?.code ||
+                                  selectedSubjObj?.name ||
+                                  'subjek ini'}
+                              </strong>
+                              .
                             </span>
-                            <div className="grid grid-cols-2 gap-1.5">
+                            {otherTeachers.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setLockTeacherMode('agihan')}
-                                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border text-left transition-colors ${
-                                  lockTeacherMode === 'agihan'
-                                    ? 'bg-teal-600 text-white border-teal-600'
-                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-50'
-                                }`}
+                                onClick={() =>
+                                  setShowAllLockTeachers((prev) => !prev)
+                                }
+                                className="font-bold text-indigo-700 dark:text-indigo-200 hover:underline shrink-0"
                               >
-                                Agihan (1 guru / hari)
+                                {showAllLockTeachers
+                                  ? 'Dipetakan sahaja'
+                                  : `+ Semua guru (${teachers.length})`}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setLockTeacherMode('co_teaching')}
-                                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border text-left transition-colors ${
-                                  lockTeacherMode === 'co_teaching'
-                                    ? 'bg-indigo-600 text-white border-indigo-600'
-                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                Serentak (Co-Teach)
-                              </button>
-                            </div>
-                            <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                              {lockTeacherMode === 'agihan'
-                                ? 'Sistem akan memilih 1 guru secara bergilir & bijak untuk setiap hari tanpa bertembung dengan jadual kelas lain.'
-                                : 'Semua guru yang ditanda akan masuk serentak dalam slot ini.'}
-                            </p>
+                            )}
                           </div>
                         )}
 
-                      {lockTeacherIds.length === 0 && (
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                          Kosong bermaksud sistem akan membaca guru daripada Pemetaan Jadual kelas tersebut secara automatik.
-                        </p>
-                      )}
-                    </div>
-                  )}
+                        <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                          {displayedTeachers.map((t) => {
+                            const checked = lockTeacherIds.includes(t.id);
+                            const isMappedForSubj = mappedTeacherIdSet.has(t.id);
+                            return (
+                              <label
+                                key={t.id}
+                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-white dark:bg-slate-900 border-blue-400 text-slate-900 dark:text-white font-semibold'
+                                    : isMappedForSubj
+                                    ? 'bg-white dark:bg-slate-900/80 border-indigo-200 dark:border-indigo-800 text-slate-800 dark:text-slate-200 hover:bg-indigo-50/50 dark:hover:bg-slate-800'
+                                    : 'bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setLockTeacherIds((prev) =>
+                                      checked
+                                        ? prev.filter((id) => id !== t.id)
+                                        : [...prev, t.id]
+                                    )
+                                  }
+                                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                                />
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: t.avatarColor }}
+                                />
+                                <span className="truncate">
+                                  {t.name} ({t.code})
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
 
-                  {lockKind === 'pembentukan_karakter' && (
-                    <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30 p-3 space-y-1.5">
-                      <label className="block text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                        Tempoh Masa PK (Slot Berkembar Jadual Guru)
-                      </label>
-                      <select
-                        value={lockPkPreset}
-                        onChange={(e) => setLockPkPreset(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                      >
-                        <option value="">Ikut tempoh slot asal</option>
-                        <option value="15:end">
-                          15 minit — Akhir slot (cth: 09:45 - 10:00)
-                        </option>
-                        <option value="15:start">
-                          15 minit — Awal slot (cth: 09:30 - 09:45)
-                        </option>
-                        <option value="20:end">20 minit — Akhir slot</option>
-                        <option value="20:start">20 minit — Awal slot</option>
-                        <option value="30:end">30 minit — Akhir slot</option>
-                        <option value="30:start">30 minit — Awal slot</option>
-                      </select>
-                      <p className="text-[10px] text-indigo-800 dark:text-indigo-300">
-                        Jika dipilih, guru terlibat Pembentukan Karakter akan memaparkan slot masa berkembar pada Jadual Guru dan PDF Guru.
-                      </p>
-                    </div>
-                  )}
+                        {lockTeacherIds.length >= 2 &&
+                          (lockKind === 'pembentukan_karakter' ||
+                            lockKind === 'literasi' ||
+                            lockKind === 'numerasi') && (
+                            <div className="pt-1 space-y-1.5 border-t border-slate-200 dark:border-slate-700">
+                              <span className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                Susunan Guru Berbilang:
+                              </span>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setLockTeacherMode('agihan')}
+                                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border text-left transition-colors ${
+                                    lockTeacherMode === 'agihan'
+                                      ? 'bg-teal-600 text-white border-teal-600'
+                                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Agihan (1 guru / hari)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setLockTeacherMode('co_teaching')}
+                                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border text-left transition-colors ${
+                                    lockTeacherMode === 'co_teaching'
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Serentak (Co-Teach)
+                                </button>
+                              </div>
+                              <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                                {lockTeacherMode === 'agihan'
+                                  ? 'Sistem akan memilih 1 guru secara bergilir & bijak untuk setiap hari tanpa bertembung dengan jadual kelas lain.'
+                                  : 'Semua guru yang ditanda akan masuk serentak dalam slot ini.'}
+                              </p>
+                            </div>
+                          )}
+
+                        {lockTeacherIds.length === 0 && (
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Kosong bermaksud sistem akan membaca guru daripada Pemetaan Jadual kelas tersebut secara automatik.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {lockKind === 'kokurikulum' && (() => {
                     const trackClasses = classes.filter(
