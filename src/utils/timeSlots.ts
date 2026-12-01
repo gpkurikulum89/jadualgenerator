@@ -18,6 +18,7 @@ export interface PeriodTimeInfo {
   startMinutes: number;
   endMinutes: number;
   durationMinutes: number;
+  hasCustomStart?: boolean;
   label: string;
   kind: DailySlotTemplate['kind'];
   slotLabel: string;
@@ -154,8 +155,12 @@ export function computeTrackPeriodTimes(
 
   return templates.map((tpl, idx) => {
     const dur = Math.max(5, tpl.durationMinutes || 30);
-    const startMin = cursor;
-    cursor += dur;
+    const trimmedCustom = tpl.customStartTime?.trim() ?? '';
+    const hasCustomStart = /^\d{1,2}:\d{2}$/.test(trimmedCustom);
+    const startMin = hasCustomStart
+      ? parseTimeToMinutes(trimmedCustom)
+      : cursor;
+    cursor = startMin + dur;
     const endMin = cursor;
     const start = formatMinutesToHHMM(startMin);
     const end = formatMinutesToHHMM(endMin);
@@ -184,6 +189,7 @@ export function computeTrackPeriodTimes(
       startMinutes: startMin,
       endMinutes: endMin,
       durationMinutes: dur,
+      hasCustomStart,
       label: `${start} - ${end}`,
       kind: tpl.kind,
       slotLabel: tpl.label || defaultLabel,
@@ -328,17 +334,7 @@ export function buildTeacherDisplayColumns(params: {
     const pkSlotsAtP = slotsAtP.filter((s) =>
       isPembentukanKarakterSlot(s, subjectMap)
     );
-    const hasPkAtP = pkSlotsAtP.length > 0;
-    const tracksDifferAtP = Boolean(
-      kp27 && kssr && (kp27.start !== kssr.start || kp27.end !== kssr.end)
-    );
-    const hasMixedTracksAtP =
-      settings.schoolLevel === 'rendah' &&
-      tracksDifferAtP &&
-      slotsAtP.some((s) => getSlotTrack(s) === 'KP27') &&
-      slotsAtP.some((s) => getSlotTrack(s) !== 'KP27');
-
-    const shouldTwin = hasPkAtP || hasMixedTracksAtP;
+    const shouldTwin = pkSlotsAtP.length > 0;
 
     if (shouldTwin) {
       const pdpBase = kssr ?? kp27 ?? fallback;
@@ -368,24 +364,15 @@ export function buildTeacherDisplayColumns(params: {
       } else if (
         settings.schoolLevel === 'rendah' &&
         kp27 &&
-        (hasMixedTracksAtP || pkSampleTrack === 'KP27' || kp27.kind === 'pembentukan_karakter')
+        (pkSampleTrack === 'KP27' || kp27.kind === 'pembentukan_karakter')
       ) {
         pkStart = kp27.start;
         pkEnd = kp27.end;
         pkDur = kp27.durationMinutes;
       }
 
-      const goesToPkSubCol = (s: TimetableSlot): boolean => {
-        if (isPembentukanKarakterSlot(s, subjectMap)) return true;
-        if (
-          settings.schoolLevel === 'rendah' &&
-          tracksDifferAtP &&
-          getSlotTrack(s) === 'KP27'
-        ) {
-          return true;
-        }
-        return false;
-      };
+      const goesToPkSubCol = (s: TimetableSlot): boolean =>
+        isPembentukanKarakterSlot(s, subjectMap);
 
       columns.push({
         key: `${pIdx}_pk`,
@@ -416,23 +403,16 @@ export function buildTeacherDisplayColumns(params: {
       continue;
     }
 
-    const singlePeriod =
-      slotsAtP.length > 0 &&
-      slotsAtP.every((s) => getSlotTrack(s) === 'KP27') &&
-      kp27
-        ? kp27
-        : fallback;
-
     columns.push({
       key: `${pIdx}_single`,
       periodIndex: pIdx,
-      periodNumber: singlePeriod.periodNumber || pIdx + 1,
+      periodNumber: fallback.periodNumber || pIdx + 1,
       subKind: 'single',
       isTwin: false,
       isRehat: false,
-      start: singlePeriod.start,
-      end: singlePeriod.end,
-      durationMinutes: singlePeriod.durationMinutes,
+      start: fallback.start,
+      end: fallback.end,
+      durationMinutes: fallback.durationMinutes,
       matchesSlot: () => true,
     });
   }

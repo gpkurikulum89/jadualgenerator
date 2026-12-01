@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DailySlotTemplate,
   DayPattern,
@@ -19,6 +19,7 @@ import {
   getDefaultKokurikulumDayIndex,
   getMaxSlotsForDay,
   getTrackForCurriculum,
+  parseTimeToMinutes,
 } from '../utils/timeSlots';
 import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
 import {
@@ -50,6 +51,51 @@ interface SchoolSettingsPanelProps {
   onResetAll: () => void;
   importMessage: string | null;
 }
+
+const SlotTimeInput: React.FC<{
+  value: string;
+  onCommit: (nextHHMM: string) => void;
+  ariaLabel: string;
+  title?: string;
+}> = ({ value, onCommit, ariaLabel, title }) => {
+  const [draft, setDraft] = useState(value);
+  const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDraft(value);
+    }
+  }, [value, isFocused]);
+
+  return (
+    <input
+      type="time"
+      value={isFocused ? draft : value}
+      aria-label={ariaLabel}
+      title={title}
+      onFocus={() => {
+        setDraft(value);
+        setIsFocused(true);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        if (/^\d{2}:\d{2}$/.test(next)) {
+          onCommit(next);
+        }
+      }}
+      onBlur={() => {
+        setIsFocused(false);
+        if (/^\d{2}:\d{2}$/.test(draft) && draft !== value) {
+          onCommit(draft);
+        } else {
+          setDraft(value);
+        }
+      }}
+      className="w-[86px] px-1 py-0.5 text-[11px] font-mono-tabular font-bold border border-slate-300 dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+    />
+  );
+};
 
 export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   settings,
@@ -174,10 +220,67 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
     slotIndex: number,
     minutes: number
   ) => {
-    const safeMin = Math.max(5, Math.min(180, minutes || 5));
+    const safeMin = Math.max(5, Math.min(240, minutes || 5));
     updateTrackSlots(track, (slots) =>
       slots.map((s, i) =>
         i === slotIndex ? { ...s, durationMinutes: safeMin } : s
+      )
+    );
+  };
+
+  const handleSlotStartTimeChange = (
+    track: ScheduleTrack,
+    slotIndex: number,
+    newStartHHMM: string
+  ) => {
+    if (!/^\d{2}:\d{2}$/.test(newStartHHMM)) return;
+    const trackTimes = track === 'KP27' ? kp27Times : kssrTimes;
+    const autoBaseline =
+      slotIndex === 0
+        ? settings.startTime
+        : trackTimes[slotIndex - 1]?.end ?? settings.startTime;
+
+    updateTrackSlots(track, (slots) =>
+      slots.map((s, i) => {
+        if (i === slotIndex) {
+          return {
+            ...s,
+            customStartTime:
+              newStartHHMM === autoBaseline ? undefined : newStartHHMM,
+          };
+        }
+        return s;
+      })
+    );
+  };
+
+  const handleSlotEndTimeChange = (
+    track: ScheduleTrack,
+    slotIndex: number,
+    newEndHHMM: string
+  ) => {
+    if (!/^\d{2}:\d{2}$/.test(newEndHHMM)) return;
+    const trackTimes = track === 'KP27' ? kp27Times : kssrTimes;
+    const currentSlot = trackTimes[slotIndex];
+    if (!currentSlot) return;
+    const newEndMin = parseTimeToMinutes(newEndHHMM);
+    const diff = newEndMin - currentSlot.startMinutes;
+    if (diff < 5 || diff > 240) return;
+
+    updateTrackSlots(track, (slots) =>
+      slots.map((s, i) =>
+        i === slotIndex ? { ...s, durationMinutes: diff } : s
+      )
+    );
+  };
+
+  const handleResetSlotAutoStart = (
+    track: ScheduleTrack,
+    slotIndex: number
+  ) => {
+    updateTrackSlots(track, (slots) =>
+      slots.map((s, i) =>
+        i === slotIndex ? { ...s, customStartTime: undefined } : s
       )
     );
   };
@@ -640,7 +743,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             return (
               <div
                 key={pt.id}
-                className={`w-36 shrink-0 rounded-xl border overflow-hidden flex flex-col ${
+                className={`w-40 shrink-0 rounded-xl border overflow-hidden flex flex-col ${
                   isRehat
                     ? 'border-amber-300 dark:border-amber-700 bg-amber-50/60 dark:bg-amber-950/30'
                     : isPK
@@ -687,31 +790,71 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                   )}
                 </div>
 
-                {/* Clock Range Row */}
-                <div className="px-2.5 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-center">
-                  <div className="text-xs font-mono-tabular font-bold text-slate-900 dark:text-slate-100">
-                    {pt.start} – {pt.end}
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-center gap-1">
-                    <input
-                      type="number"
-                      min={5}
-                      max={180}
-                      step={5}
-                      value={pt.durationMinutes}
-                      onChange={(e) =>
-                        handleSlotDurationChange(
-                          track,
-                          idx,
-                          Number(e.target.value)
-                        )
-                      }
-                      aria-label={`Tempoh slot ${pt.periodNumber}`}
-                      className="w-14 px-1.5 py-0.5 text-center text-xs font-mono-tabular font-semibold border border-slate-300 dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      min
+                {/* Editable Clock Range & Duration */}
+                <div className="px-2 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      Mula
                     </span>
+                    <div className="flex items-center gap-1">
+                      {pt.hasCustomStart && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetSlotAutoStart(track, idx)}
+                          className="text-[9.5px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                          title="Sambung semula ikut masa akhir slot sebelumnya"
+                        >
+                          Auto
+                        </button>
+                      )}
+                      <SlotTimeInput
+                        value={pt.start}
+                        onCommit={(val) =>
+                          handleSlotStartTimeChange(track, idx, val)
+                        }
+                        ariaLabel={`Masa mula slot ${pt.periodNumber}`}
+                        title="Ubah masa mula slot ini"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      Tamat
+                    </span>
+                    <SlotTimeInput
+                      value={pt.end}
+                      onCommit={(val) =>
+                        handleSlotEndTimeChange(track, idx, val)
+                      }
+                      ariaLabel={`Masa tamat slot ${pt.periodNumber}`}
+                      title="Ubah masa tamat slot ini (tempoh dan slot selepasnya akan berubah automatik)"
+                    />
+                  </div>
+                  <div className="pt-0.5 flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      Tempoh
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={5}
+                        max={240}
+                        step={5}
+                        value={pt.durationMinutes}
+                        onChange={(e) =>
+                          handleSlotDurationChange(
+                            track,
+                            idx,
+                            Number(e.target.value)
+                          )
+                        }
+                        aria-label={`Tempoh slot ${pt.periodNumber}`}
+                        className="w-14 px-1.5 py-0.5 text-center text-xs font-mono-tabular font-semibold border border-slate-300 dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        min
+                      </span>
+                    </div>
                   </div>
                 </div>
 

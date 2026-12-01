@@ -46,6 +46,8 @@ export interface DailySlotTemplate {
   id: string;
   slotNumber: number; // 1-based visual number
   durationMinutes: number;
+  /** Optional manual start time override (HH:mm). Subsequent slots auto-cascade from this slot's end time. */
+  customStartTime?: string;
   kind: SlotKind;
   label?: string;
   /** Optional default teachers when kind is pembentukan_karakter, kokurikulum, literasi, numerasi, or pdp */
