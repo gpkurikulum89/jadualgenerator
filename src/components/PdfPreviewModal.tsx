@@ -8,6 +8,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
+  buildTeacherDisplayColumns,
   computeTrackPeriodTimes,
   getDayNames,
   getDefaultKokurikulumDayIndex,
@@ -581,48 +582,16 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               const teacherSlots = timetable.filter((s) =>
                 s.teacherIds.includes(teacher.id)
               );
-              const maxSlots = Math.max(
-                kp27Periods.length,
-                kssrPeriods.length
-              );
-              const teacherTracks = new Set(
-                teacherSlots.map((s) => {
-                  const c = classMap.get(s.classId);
-                  return getTrackForCurriculum(
-                    c?.defaultCurriculum ?? s.curriculum
-                  );
-                })
-              );
-              const primaryPeriods =
-                teacherTracks.size === 1 && teacherTracks.has('KP27')
-                  ? kp27Periods
-                  : kssrPeriods.length > 0
-                  ? kssrPeriods
-                  : kp27Periods;
-              const headerPeriods = Array.from(
-                { length: maxSlots },
-                (_, i) =>
-                  primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i]
-              ).filter(Boolean);
+              const teacherColumns = buildTeacherDisplayColumns({
+                settings,
+                teacherSlots,
+                subjectMap,
+                classMap,
+                kp27Periods,
+                kssrPeriods,
+              });
 
-              const fullRehatCols = new Set<number>();
-              for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
-                const pInfo =
-                  primaryPeriods[pIdx] ??
-                  kssrPeriods[pIdx] ??
-                  kp27Periods[pIdx];
-                const isRehatDef =
-                  pInfo?.kind === 'rehat' ||
-                  kssrPeriods[pIdx]?.kind === 'rehat' ||
-                  kp27Periods[pIdx]?.kind === 'rehat';
-                if (!isRehatDef) continue;
-                const hasAnyClassInCol = days.some((_, dIdx) =>
-                  teacherSlots.some(
-                    (s) => s.dayIndex === dIdx && s.periodIndex === pIdx
-                  )
-                );
-                if (!hasAnyClassInCol) fullRehatCols.add(pIdx);
-              }
+              const hasTwinCols = teacherColumns.some((c) => c.isTwin);
 
               return (
                 <div className="print-paper bg-white text-black mx-auto max-w-[1040px] p-6 sm:p-8 shadow-lg border border-slate-300 rounded-xs">
@@ -658,35 +627,129 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   {/* Table matching Image 2 */}
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse border-2 border-black text-center table-fixed">
+                      <colgroup>
+                        <col className="w-20" />
+                        {teacherColumns.map((col) => (
+                          <col
+                            key={col.key}
+                            className={col.isRehat ? 'w-[52px]' : undefined}
+                          />
+                        ))}
+                      </colgroup>
                       <thead>
-                        <tr>
-                          <th className="border border-black w-20 py-1 bg-white" />
-                          {headerPeriods.map((p, idx) => (
-                            <th
-                              key={idx}
-                              className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
-                                p.kind === 'rehat' ? 'w-[52px]' : ''
-                              }`}
-                            >
-                              <div className="text-xs font-extrabold leading-tight">
-                                {p.kind === 'rehat'
-                                  ? 'R'
-                                  : p.periodNumber || idx + 1}
-                              </div>
-                              {p.kind === 'rehat' ? (
-                                <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
-                                  <div>{formatCompactTime(p.start)} -</div>
-                                  <div>{formatCompactTime(p.end)}</div>
+                        {hasTwinCols ? (
+                          <>
+                            <tr>
+                              <th
+                                rowSpan={2}
+                                className="border border-black w-20 py-1 bg-white"
+                              />
+                              {(() => {
+                                const cells: React.ReactNode[] = [];
+                                for (
+                                  let i = 0;
+                                  i < teacherColumns.length;
+                                  i++
+                                ) {
+                                  const col = teacherColumns[i];
+                                  const nextCol = teacherColumns[i + 1];
+                                  if (
+                                    col.isTwin &&
+                                    col.subKind === 'pk' &&
+                                    nextCol?.isTwin &&
+                                    nextCol.subKind === 'pdp' &&
+                                    nextCol.periodIndex === col.periodIndex
+                                  ) {
+                                    cells.push(
+                                      <th
+                                        key={`${col.periodIndex}_twin_top`}
+                                        colSpan={2}
+                                        className="border border-black py-0.5 px-0.5 bg-white align-middle"
+                                      >
+                                        <div className="text-xs font-extrabold leading-tight">
+                                          {col.periodNumber}
+                                        </div>
+                                      </th>
+                                    );
+                                    i++;
+                                  } else {
+                                    cells.push(
+                                      <th
+                                        key={col.key}
+                                        rowSpan={2}
+                                        className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
+                                          col.isRehat ? 'w-[52px]' : ''
+                                        }`}
+                                      >
+                                        <div className="text-xs font-extrabold leading-tight">
+                                          {col.isRehat ? 'R' : col.periodNumber}
+                                        </div>
+                                        {col.isRehat ? (
+                                          <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
+                                            <div>
+                                              {formatCompactTime(col.start)} -
+                                            </div>
+                                            <div>
+                                              {formatCompactTime(col.end)}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                            {formatCompactTime(col.start)}-
+                                            {formatCompactTime(col.end)}
+                                          </div>
+                                        )}
+                                      </th>
+                                    );
+                                  }
+                                }
+                                return cells;
+                              })()}
+                            </tr>
+                            <tr>
+                              {teacherColumns
+                                .filter((col) => col.isTwin)
+                                .map((col) => (
+                                  <th
+                                    key={`${col.key}_time`}
+                                    className="border border-black py-0.5 px-0.5 bg-white overflow-hidden align-middle"
+                                  >
+                                    <div className="text-[7.5px] font-bold leading-tight whitespace-nowrap tracking-tight">
+                                      {formatCompactTime(col.start)}-
+                                      {formatCompactTime(col.end)}
+                                    </div>
+                                  </th>
+                                ))}
+                            </tr>
+                          </>
+                        ) : (
+                          <tr>
+                            <th className="border border-black w-20 py-1 bg-white" />
+                            {teacherColumns.map((col) => (
+                              <th
+                                key={col.key}
+                                className={`border border-black py-1 px-0.5 bg-white overflow-hidden align-middle ${
+                                  col.isRehat ? 'w-[52px]' : ''
+                                }`}
+                              >
+                                <div className="text-xs font-extrabold leading-tight">
+                                  {col.isRehat ? 'R' : col.periodNumber}
                                 </div>
-                              ) : (
-                                <div className="text-[8.5px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
-                                  {formatCompactTime(p.start)}-
-                                  {formatCompactTime(p.end)}
-                                </div>
-                              )}
-                            </th>
-                          ))}
-                        </tr>
+                                {col.isRehat ? (
+                                  <div className="text-[8px] font-bold leading-[1.15] mt-0.5">
+                                    <div>{formatCompactTime(col.start)} -</div>
+                                    <div>{formatCompactTime(col.end)}</div>
+                                  </div>
+                                ) : (
+                                  <div className="text-[8px] font-bold leading-tight mt-0.5 whitespace-nowrap tracking-tight">
+                                    {formatCompactTime(col.start)}-
+                                    {formatCompactTime(col.end)}
+                                  </div>
+                                )}
+                              </th>
+                            ))}
+                          </tr>
+                        )}
                       </thead>
                       <tbody>
                         {days.map((dayName, dayIndex) => (
@@ -694,12 +757,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                             <td className="border border-black font-extrabold text-xs uppercase bg-white">
                               {dayName}
                             </td>
-                            {Array.from({ length: maxSlots }).map((_, pIdx) => {
-                              if (fullRehatCols.has(pIdx)) {
+                            {teacherColumns.map((col) => {
+                              if (col.isRehat) {
                                 if (dayIndex !== 0) return null;
                                 return (
                                   <td
-                                    key={pIdx}
+                                    key={col.key}
                                     rowSpan={days.length}
                                     className="border border-black bg-white align-middle"
                                   >
@@ -715,12 +778,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                               const matching = teacherSlots.filter(
                                 (s) =>
                                   s.dayIndex === dayIndex &&
-                                  s.periodIndex === pIdx
+                                  s.periodIndex === col.periodIndex &&
+                                  col.matchesSlot(s)
                               );
                               if (matching.length === 0) {
                                 return (
                                   <td
-                                    key={pIdx}
+                                    key={col.key}
                                     className="border border-black bg-white"
                                   />
                                 );
@@ -770,30 +834,10 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       )
                                       .join('/')
                                   : cls?.name ?? '';
-                              const sameSubjectTeacherIds = isMergedSlot
-                                ? isPrimaryRole && !isMergedRole
-                                  ? slot.primaryTeacherIds ?? []
-                                  : isMergedRole && !isPrimaryRole
-                                  ? slot.mergedTeacherIds ?? []
-                                  : []
-                                : slot.teacherIds;
-                              const partners = sameSubjectTeacherIds
-                                .filter((id) => id !== teacher.id)
-                                .map(
-                                  (id) =>
-                                    teacherMap.get(id)?.code ||
-                                    teacherMap.get(id)?.name.split(' ')[0] ||
-                                    ''
-                                )
-                                .filter(Boolean);
-                              const partnerLabel =
-                                partners.length > 0
-                                  ? `+${partners.join('/')}`
-                                  : '';
 
                               return (
                                 <td
-                                  key={pIdx}
+                                  key={col.key}
                                   className="border border-black bg-white p-1 relative align-middle"
                                 >
                                   <div className="h-full flex items-center justify-center pb-2">
@@ -807,11 +851,6 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                         {classLabel}
                                       </div>
                                     )}
-                                  {partnerLabel && (
-                                    <div className="absolute bottom-0.5 left-1 text-[8px] text-slate-600 leading-none truncate max-w-[58%]">
-                                      {partnerLabel}
-                                    </div>
-                                  )}
                                 </td>
                               );
                             })}

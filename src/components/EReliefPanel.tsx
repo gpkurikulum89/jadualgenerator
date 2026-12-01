@@ -212,14 +212,21 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
       targetSlot,
       classMap,
       kp27Periods,
-      kssrPeriods
+      kssrPeriods,
+      settings
     );
     if (!targetIv) return false;
 
     return timetable.some((s) => {
       if (s.dayIndex !== effectiveDayIndex) return false;
       if (!s.teacherIds.includes(teacherId)) return false;
-      const iv = getSlotClockInterval(s, classMap, kp27Periods, kssrPeriods);
+      const iv = getSlotClockInterval(
+        s,
+        classMap,
+        kp27Periods,
+        kssrPeriods,
+        settings
+      );
       if (!iv) return false;
       return intervalsOverlap(
         iv.startMinutes,

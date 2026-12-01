@@ -69,6 +69,8 @@ export interface DailySlotTemplate {
       teacherIds?: string[];
       teacherMode?: 'agihan' | 'co_teaching';
       classIds?: string[];
+      pkDurationMinutes?: number;
+      pkAlign?: 'start' | 'end';
     }
   >;
 }

@@ -3,7 +3,10 @@ import {
   DailySlotTemplate,
   DayPattern,
   ScheduleTrack,
+  SchoolClass,
   SchoolSettings,
+  Subject,
+  TimetableSlot,
 } from '../types/timetable';
 
 export interface PeriodTimeInfo {
@@ -199,4 +202,240 @@ export function intervalsOverlap(
   bEnd: number
 ): boolean {
   return aStart < bEnd && bStart < aEnd;
+}
+
+export interface TeacherDisplayColumn {
+  key: string;
+  periodIndex: number;
+  periodNumber: number;
+  subKind: 'single' | 'pk' | 'pdp';
+  isTwin: boolean;
+  isRehat: boolean;
+  start: string;
+  end: string;
+  durationMinutes: number;
+  pkLabel?: string;
+  matchesSlot: (slot: TimetableSlot) => boolean;
+}
+
+export function isPembentukanKarakterSlot(
+  slot: TimetableSlot,
+  subjectMap: Map<string, Subject>
+): boolean {
+  if (slot.slotKind === 'pembentukan_karakter') return true;
+  if (!slot.subjectId) return false;
+  const subj = subjectMap.get(slot.subjectId);
+  if (!subj) return false;
+  const code = subj.code.trim().toUpperCase();
+  const name = subj.name.trim().toLowerCase();
+  return code === 'PK' || name.includes('pembentukan karakter');
+}
+
+export function getCustomPkTimeForSlot(
+  settings: SchoolSettings,
+  track: ScheduleTrack,
+  periodIndex: number,
+  dayIndex: number,
+  basePeriod: PeriodTimeInfo
+): { start: string; end: string; startMinutes: number; endMinutes: number; durationMinutes: number } | null {
+  const tplList = track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
+  const tpl = tplList[periodIndex];
+  if (!tpl?.lockedSubjectByDay) return null;
+  const rule = tpl.lockedSubjectByDay[dayIndex] ?? tpl.lockedSubjectByDay[-1];
+  if (
+    !rule ||
+    rule.kind !== 'pembentukan_karakter' ||
+    typeof rule.pkDurationMinutes !== 'number' ||
+    rule.pkDurationMinutes <= 0 ||
+    rule.pkDurationMinutes >= basePeriod.durationMinutes
+  ) {
+    return null;
+  }
+  const dur = rule.pkDurationMinutes;
+  const align = rule.pkAlign ?? 'end';
+  const startMin =
+    align === 'end' ? basePeriod.endMinutes - dur : basePeriod.startMinutes;
+  const endMin =
+    align === 'end' ? basePeriod.endMinutes : basePeriod.startMinutes + dur;
+  return {
+    start: formatMinutesToHHMM(startMin),
+    end: formatMinutesToHHMM(endMin),
+    startMinutes: startMin,
+    endMinutes: endMin,
+    durationMinutes: dur,
+  };
+}
+
+export function buildTeacherDisplayColumns(params: {
+  settings: SchoolSettings;
+  teacherSlots: TimetableSlot[];
+  subjectMap: Map<string, Subject>;
+  classMap: Map<string, SchoolClass>;
+  kp27Periods?: PeriodTimeInfo[];
+  kssrPeriods?: PeriodTimeInfo[];
+}): TeacherDisplayColumn[] {
+  const { settings, teacherSlots, subjectMap, classMap } = params;
+  const kp27Periods =
+    params.kp27Periods ?? computeTrackPeriodTimes(settings, 'KP27');
+  const kssrPeriods =
+    params.kssrPeriods ?? computeTrackPeriodTimes(settings, 'KSSR_KSSM');
+  const maxSlots = Math.max(kp27Periods.length, kssrPeriods.length);
+
+  const getSlotTrack = (s: TimetableSlot): ScheduleTrack => {
+    const c = classMap.get(s.classId);
+    return getTrackForCurriculum(c?.defaultCurriculum ?? s.curriculum);
+  };
+
+  const teacherTracks = new Set(teacherSlots.map(getSlotTrack));
+  const primaryPeriods =
+    teacherTracks.size === 1 && teacherTracks.has('KP27')
+      ? kp27Periods
+      : kssrPeriods.length > 0
+      ? kssrPeriods
+      : kp27Periods;
+
+  const columns: TeacherDisplayColumn[] = [];
+
+  for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
+    const kp27 = kp27Periods[pIdx];
+    const kssr = kssrPeriods[pIdx];
+    const fallback = primaryPeriods[pIdx] ?? kssr ?? kp27;
+    if (!fallback) continue;
+
+    const slotsAtP = teacherSlots.filter((s) => s.periodIndex === pIdx);
+    const isRehatDef =
+      (fallback.kind === 'rehat' ||
+        kssr?.kind === 'rehat' ||
+        kp27?.kind === 'rehat') &&
+      slotsAtP.length === 0;
+
+    if (isRehatDef) {
+      columns.push({
+        key: `${pIdx}_rehat`,
+        periodIndex: pIdx,
+        periodNumber: fallback.periodNumber || pIdx + 1,
+        subKind: 'single',
+        isTwin: false,
+        isRehat: true,
+        start: fallback.start,
+        end: fallback.end,
+        durationMinutes: fallback.durationMinutes,
+        matchesSlot: () => false,
+      });
+      continue;
+    }
+
+    const pkSlotsAtP = slotsAtP.filter((s) =>
+      isPembentukanKarakterSlot(s, subjectMap)
+    );
+    const hasPkAtP = pkSlotsAtP.length > 0;
+    const tracksDifferAtP = Boolean(
+      kp27 && kssr && (kp27.start !== kssr.start || kp27.end !== kssr.end)
+    );
+    const hasMixedTracksAtP =
+      settings.schoolLevel === 'rendah' &&
+      tracksDifferAtP &&
+      slotsAtP.some((s) => getSlotTrack(s) === 'KP27') &&
+      slotsAtP.some((s) => getSlotTrack(s) !== 'KP27');
+
+    const shouldTwin = hasPkAtP || hasMixedTracksAtP;
+
+    if (shouldTwin) {
+      const pdpBase = kssr ?? kp27 ?? fallback;
+      const pkSlotSample = pkSlotsAtP[0];
+      const pkSampleTrack = pkSlotSample ? getSlotTrack(pkSlotSample) : 'KSSR_KSSM';
+      const pkTrackBase =
+        pkSampleTrack === 'KP27' && kp27 ? kp27 : pdpBase;
+
+      const customPkTime = pkSlotSample
+        ? getCustomPkTimeForSlot(
+            settings,
+            pkSampleTrack,
+            pIdx,
+            pkSlotSample.dayIndex,
+            pkTrackBase
+          )
+        : null;
+
+      let pkStart = pdpBase.start;
+      let pkEnd = pdpBase.end;
+      let pkDur = pdpBase.durationMinutes;
+
+      if (customPkTime) {
+        pkStart = customPkTime.start;
+        pkEnd = customPkTime.end;
+        pkDur = customPkTime.durationMinutes;
+      } else if (
+        settings.schoolLevel === 'rendah' &&
+        kp27 &&
+        (hasMixedTracksAtP || pkSampleTrack === 'KP27' || kp27.kind === 'pembentukan_karakter')
+      ) {
+        pkStart = kp27.start;
+        pkEnd = kp27.end;
+        pkDur = kp27.durationMinutes;
+      }
+
+      const goesToPkSubCol = (s: TimetableSlot): boolean => {
+        if (isPembentukanKarakterSlot(s, subjectMap)) return true;
+        if (
+          settings.schoolLevel === 'rendah' &&
+          tracksDifferAtP &&
+          getSlotTrack(s) === 'KP27'
+        ) {
+          return true;
+        }
+        return false;
+      };
+
+      columns.push({
+        key: `${pIdx}_pk`,
+        periodIndex: pIdx,
+        periodNumber: pdpBase.periodNumber || pIdx + 1,
+        subKind: 'pk',
+        isTwin: true,
+        isRehat: false,
+        start: pkStart,
+        end: pkEnd,
+        durationMinutes: pkDur,
+        pkLabel: 'PK',
+        matchesSlot: (s) => goesToPkSubCol(s),
+      });
+
+      columns.push({
+        key: `${pIdx}_pdp`,
+        periodIndex: pIdx,
+        periodNumber: pdpBase.periodNumber || pIdx + 1,
+        subKind: 'pdp',
+        isTwin: true,
+        isRehat: false,
+        start: pdpBase.start,
+        end: pdpBase.end,
+        durationMinutes: pdpBase.durationMinutes,
+        matchesSlot: (s) => !goesToPkSubCol(s),
+      });
+      continue;
+    }
+
+    const singlePeriod =
+      slotsAtP.length > 0 &&
+      slotsAtP.every((s) => getSlotTrack(s) === 'KP27') &&
+      kp27
+        ? kp27
+        : fallback;
+
+    columns.push({
+      key: `${pIdx}_single`,
+      periodIndex: pIdx,
+      periodNumber: singlePeriod.periodNumber || pIdx + 1,
+      subKind: 'single',
+      isTwin: false,
+      isRehat: false,
+      start: singlePeriod.start,
+      end: singlePeriod.end,
+      durationMinutes: singlePeriod.durationMinutes,
+      matchesSlot: () => true,
+    });
+  }
+
+  return columns;
 }

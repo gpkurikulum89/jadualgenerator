@@ -15,6 +15,7 @@ import {
 import {
   PeriodTimeInfo,
   computeTrackPeriodTimes,
+  getCustomPkTimeForSlot,
   getDayNames,
   getDefaultKokurikulumDayIndex,
   getMaxSlotsForDay,
@@ -351,7 +352,8 @@ export function getSlotClockInterval(
   slot: TimetableSlot,
   classMap: Map<string, SchoolClass>,
   kp27Periods: PeriodTimeInfo[],
-  kssrPeriods: PeriodTimeInfo[]
+  kssrPeriods: PeriodTimeInfo[],
+  settings?: SchoolSettings
 ): { startMinutes: number; endMinutes: number; label: string } | null {
   const cls = classMap.get(slot.classId);
   const curr = cls?.defaultCurriculum ?? slot.curriculum;
@@ -359,6 +361,22 @@ export function getSlotClockInterval(
   const periods = track === 'KP27' ? kp27Periods : kssrPeriods;
   const p = periods[slot.periodIndex];
   if (!p) return null;
+  if (settings && slot.slotKind === 'pembentukan_karakter') {
+    const customPk = getCustomPkTimeForSlot(
+      settings,
+      track,
+      slot.periodIndex,
+      slot.dayIndex,
+      p
+    );
+    if (customPk) {
+      return {
+        startMinutes: customPk.startMinutes,
+        endMinutes: customPk.endMinutes,
+        label: `${customPk.start}-${customPk.end}`,
+      };
+    }
+  }
   return {
     startMinutes: p.startMinutes,
     endMinutes: p.endMinutes,
@@ -1595,7 +1613,13 @@ export function detectAllClashes(
 
   for (const slot of timetable) {
     if (slot.teacherIds.length === 0) continue;
-    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    const iv = getSlotClockInterval(
+      slot,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+      settings
+    );
     if (!iv) continue;
 
     for (const tid of slot.teacherIds) {
@@ -1768,7 +1792,13 @@ export function generateDailyRelief(params: {
   const teacherWeeklyCount = new Map<string, number>();
 
   for (const slot of timetable) {
-    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    const iv = getSlotClockInterval(
+      slot,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+      settings
+    );
     for (const tid of slot.teacherIds) {
       if (!tid) continue;
       teacherWeeklyCount.set(tid, (teacherWeeklyCount.get(tid) ?? 0) + 1);
@@ -1800,7 +1830,13 @@ export function generateDailyRelief(params: {
   const assignments: ReliefAssignment[] = [];
 
   for (const slot of affectedSlots) {
-    const iv = getSlotClockInterval(slot, classMap, kp27Periods, kssrPeriods);
+    const iv = getSlotClockInterval(
+      slot,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+      settings
+    );
     if (!iv) continue;
 
     const absentInSlot = slot.teacherIds.filter((tid) => absentSet.has(tid));

@@ -81,6 +81,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   const [lockTeacherIds, setLockTeacherIds] = useState<string[]>([]);
   const [lockTeacherMode, setLockTeacherMode] = useState<'agihan' | 'co_teaching'>('agihan');
   const [lockClassIds, setLockClassIds] = useState<string[]>([]);
+  const [lockPkPreset, setLockPkPreset] = useState<string>('');
 
   const [logoError, setLogoError] = useState<string | null>(null);
 
@@ -373,6 +374,11 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           : 'co_teaching')
     );
     setLockClassIds(existing?.classIds ?? slot?.defaultClassIds ?? []);
+    setLockPkPreset(
+      existing?.pkDurationMinutes
+        ? `${existing.pkDurationMinutes}:${existing.pkAlign ?? 'end'}`
+        : ''
+    );
   };
 
   const handleMaxSlotsForDayChange = (
@@ -449,6 +455,20 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             lockKind === 'kokurikulum' && lockClassIds.length > 0
               ? lockClassIds
               : undefined,
+          ...(lockKind === 'pembentukan_karakter' && lockPkPreset
+            ? (() => {
+                const [durStr, alignStr] = lockPkPreset.split(':');
+                const dur = Number(durStr);
+                return Number.isFinite(dur) && dur > 0
+                  ? {
+                      pkDurationMinutes: dur,
+                      pkAlign: (alignStr === 'start' ? 'start' : 'end') as
+                        | 'start'
+                        | 'end',
+                    }
+                  : {};
+              })()
+            : {}),
         };
         const syncDefaultTeachers =
           (lockDayKey === -1 &&
@@ -1341,6 +1361,11 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                             : 'co_teaching')
                       );
                       setLockClassIds(existing.classIds ?? []);
+                      setLockPkPreset(
+                        existing.pkDurationMinutes
+                          ? `${existing.pkDurationMinutes}:${existing.pkAlign ?? 'end'}`
+                          : ''
+                      );
                     }
                   }}
                   className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
@@ -1615,6 +1640,34 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                           Kosong bermaksud sistem akan membaca guru daripada Pemetaan Jadual kelas tersebut secara automatik.
                         </p>
                       )}
+                    </div>
+                  )}
+
+                  {lockKind === 'pembentukan_karakter' && (
+                    <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30 p-3 space-y-1.5">
+                      <label className="block text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                        Tempoh Masa PK (Slot Berkembar Jadual Guru)
+                      </label>
+                      <select
+                        value={lockPkPreset}
+                        onChange={(e) => setLockPkPreset(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      >
+                        <option value="">Ikut tempoh slot asal</option>
+                        <option value="15:end">
+                          15 minit — Akhir slot (cth: 09:45 - 10:00)
+                        </option>
+                        <option value="15:start">
+                          15 minit — Awal slot (cth: 09:30 - 09:45)
+                        </option>
+                        <option value="20:end">20 minit — Akhir slot</option>
+                        <option value="20:start">20 minit — Awal slot</option>
+                        <option value="30:end">30 minit — Akhir slot</option>
+                        <option value="30:start">30 minit — Awal slot</option>
+                      </select>
+                      <p className="text-[10px] text-indigo-800 dark:text-indigo-300">
+                        Jika dipilih, guru terlibat Pembentukan Karakter akan memaparkan slot masa berkembar pada Jadual Guru dan PDF Guru.
+                      </p>
                     </div>
                   )}
 

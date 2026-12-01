@@ -13,6 +13,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
+  buildTeacherDisplayColumns,
   computeTrackPeriodTimes,
   getDayNames,
   getDefaultKokurikulumDayIndex,
@@ -411,27 +412,39 @@ function drawSlotCellInPDF(
   });
 }
 
+function buildCompactColumnWidths(
+  rehatFlags: boolean[],
+  firstColWidth: number,
+  totalWidth = 277
+): Record<number, { cellWidth: number }> {
+  const remaining = totalWidth - firstColWidth;
+  const rehatCount = rehatFlags.filter(Boolean).length;
+  const rehatW = Math.min(
+    14.5,
+    Math.max(12.5, remaining / Math.max(1, rehatFlags.length * 1.3))
+  );
+  const regularCount = Math.max(1, rehatFlags.length - rehatCount);
+  const regularW = (remaining - rehatCount * rehatW) / regularCount;
+
+  const styles: Record<number, { cellWidth: number }> = {};
+  rehatFlags.forEach((isRehat, idx) => {
+    styles[idx + 1] = {
+      cellWidth: isRehat ? rehatW : regularW,
+    };
+  });
+  return styles;
+}
+
 function buildCompactPeriodWidths(
   periods: PeriodTimeInfo[],
   firstColWidth: number,
   totalWidth = 277
 ): Record<number, { cellWidth: number }> {
-  const remaining = totalWidth - firstColWidth;
-  const rehatCount = periods.filter((p) => p.kind === 'rehat').length;
-  const rehatW = Math.min(
-    14.5,
-    Math.max(12.5, remaining / Math.max(1, periods.length * 1.3))
+  return buildCompactColumnWidths(
+    periods.map((p) => p.kind === 'rehat'),
+    firstColWidth,
+    totalWidth
   );
-  const regularCount = Math.max(1, periods.length - rehatCount);
-  const regularW = (remaining - rehatCount * rehatW) / regularCount;
-
-  const styles: Record<number, { cellWidth: number }> = {};
-  periods.forEach((p, idx) => {
-    styles[idx + 1] = {
-      cellWidth: p.kind === 'rehat' ? rehatW : regularW,
-    };
-  });
-  return styles;
 }
 
 function formatSlotTextForGrid(
@@ -1006,7 +1019,6 @@ export function exportTeacherTimetablePDF(
   const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
-  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
   const schoolYear =
     settings.schoolYear?.trim() || String(new Date().getFullYear());
   const schoolNameText = settings.schoolName.trim().toUpperCase();
@@ -1015,25 +1027,21 @@ export function exportTeacherTimetablePDF(
     if (idx > 0) doc.addPage();
 
     const teacherSlots = timetable.filter((s) => s.teacherIds.includes(teacher.id));
-    const maxSlots = Math.max(kp27Periods.length, kssrPeriods.length);
-    const teacherTracks = new Set(
-      teacherSlots.map((s) => {
-        const c = classMap.get(s.classId);
-        return getTrackForCurriculum(c?.defaultCurriculum ?? s.curriculum);
-      })
-    );
-    const primaryPeriods =
-      teacherTracks.size === 1 && teacherTracks.has('KP27')
-        ? kp27Periods
-        : kssrPeriods.length > 0
-        ? kssrPeriods
-        : kp27Periods;
-    const headerPeriods = Array.from({ length: maxSlots }, (_, i) => {
-      return primaryPeriods[i] ?? kssrPeriods[i] ?? kp27Periods[i];
-    }).filter((p): p is PeriodTimeInfo => Boolean(p));
+    const teacherColumns = buildTeacherDisplayColumns({
+      settings,
+      teacherSlots,
+      subjectMap,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+    });
 
     const firstColW = 24;
-    const slotColStyles = buildCompactPeriodWidths(headerPeriods, firstColW, 277);
+    const slotColStyles = buildCompactColumnWidths(
+      teacherColumns.map((c) => c.isRehat),
+      firstColW,
+      277
+    );
 
     // Logo + School Name on top-left (Image 2 template)
     drawSchoolLogoSafe(doc, settings.schoolLogoDataUrl, 13, 6, 19);
@@ -1055,34 +1063,81 @@ export function exportTeacherTimetablePDF(
     doc.setFontSize(14);
     doc.text(teacher.name.toUpperCase(), 148.5, 22.5, { align: 'center' });
 
-    const headRow = [
-      '',
-      ...headerPeriods.map((p, i) => {
-        const startStr = formatTimeNoLeadingZero(p.start);
-        const endStr = formatTimeNoLeadingZero(p.end);
-        if (p.kind === 'rehat') {
-          return `R\n${startStr} -\n${endStr}`;
-        }
-        return `${p.periodNumber || i + 1}\n${startStr}-${endStr}`;
-      }),
-    ];
+    const hasTwinCols = teacherColumns.some((c) => c.isTwin);
 
-    // Check which columns are uniformly REHAT across all days (for merged vertical REHAT)
-    const fullRehatCols = new Set<number>();
-    for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
-      const pInfo = primaryPeriods[pIdx] ?? kssrPeriods[pIdx] ?? kp27Periods[pIdx];
-      const isRehatDef =
-        pInfo?.kind === 'rehat' ||
-        kssrPeriods[pIdx]?.kind === 'rehat' ||
-        kp27Periods[pIdx]?.kind === 'rehat';
-      if (!isRehatDef) continue;
-      const hasAnyClassInCol = days.some((_, dIdx) =>
-        teacherSlots.some((s) => s.dayIndex === dIdx && s.periodIndex === pIdx)
-      );
-      if (!hasAnyClassInCol) {
-        fullRehatCols.add(pIdx);
+    type HeadCellDef =
+      | string
+      | {
+          content: string;
+          rowSpan?: number;
+          colSpan?: number;
+          styles?: {
+            fontSize?: number;
+            cellPadding?: { top: number; bottom: number; left: number; right: number };
+          };
+        };
+
+    const headRows: HeadCellDef[][] = (() => {
+      if (!hasTwinCols) {
+        return [
+          [
+            '',
+            ...teacherColumns.map((col) => {
+              const startStr = formatTimeNoLeadingZero(col.start);
+              const endStr = formatTimeNoLeadingZero(col.end);
+              if (col.isRehat) {
+                return `R\n${startStr} -\n${endStr}`;
+              }
+              return `${col.periodNumber}\n${startStr}-${endStr}`;
+            }),
+          ],
+        ];
       }
-    }
+
+      const row1: HeadCellDef[] = [{ content: '', rowSpan: 2 }];
+      for (let i = 0; i < teacherColumns.length; i++) {
+        const col = teacherColumns[i];
+        const nextCol = teacherColumns[i + 1];
+        if (
+          col.isTwin &&
+          col.subKind === 'pk' &&
+          nextCol?.isTwin &&
+          nextCol.subKind === 'pdp' &&
+          nextCol.periodIndex === col.periodIndex
+        ) {
+          row1.push({
+            content: `${col.periodNumber}`,
+            colSpan: 2,
+            styles: {
+              fontSize: 7.2,
+              cellPadding: { top: 0.6, bottom: 0.6, left: 0.2, right: 0.2 },
+            },
+          });
+          i++;
+        } else {
+          const startStr = formatTimeNoLeadingZero(col.start);
+          const endStr = formatTimeNoLeadingZero(col.end);
+          row1.push({
+            content: col.isRehat
+              ? `R\n${startStr} -\n${endStr}`
+              : `${col.periodNumber}\n${startStr}-${endStr}`,
+            rowSpan: 2,
+          });
+        }
+      }
+
+      const row2: HeadCellDef[] = teacherColumns
+        .filter((col) => col.isTwin)
+        .map((col) => ({
+          content: `${formatTimeNoLeadingZero(col.start)}-${formatTimeNoLeadingZero(col.end)}`,
+          styles: {
+            fontSize: 5.5,
+            cellPadding: { top: 0.6, bottom: 0.6, left: 0.2, right: 0.2 },
+          },
+        }));
+
+      return [row1, row2];
+    })();
 
     const cellMeta: TeacherCellMeta[][] = [];
     const bodyRows: (string | { content: string; rowSpan?: number })[][] =
@@ -1091,8 +1146,8 @@ export function exportTeacherTimetablePDF(
         const row: (string | { content: string; rowSpan?: number })[] = [
           dayName.toUpperCase(),
         ];
-        for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
-          if (fullRehatCols.has(pIdx)) {
+        teacherColumns.forEach((col) => {
+          if (col.isRehat) {
             rowMeta.push({
               type: 'rehat',
               classText: '',
@@ -1101,11 +1156,14 @@ export function exportTeacherTimetablePDF(
             if (dayIndex === 0) {
               row.push({ content: '', rowSpan: days.length });
             }
-            continue;
+            return;
           }
 
           const matching = teacherSlots.filter(
-            (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
+            (s) =>
+              s.dayIndex === dayIndex &&
+              s.periodIndex === col.periodIndex &&
+              col.matchesSlot(s)
           );
           if (matching.length === 0) {
             rowMeta.push({
@@ -1142,24 +1200,6 @@ export function exportTeacherTimetablePDF(
               : primarySubj?.code ||
                 primarySubj?.name ||
                 (slot.slotKind === 'perhimpunan' ? 'PER' : slot.customLabel || '');
-            const sameSubjectTeacherIds = isMergedSlot
-              ? isPrimaryRole && !isMergedRole
-                ? slot.primaryTeacherIds ?? []
-                : isMergedRole && !isPrimaryRole
-                ? slot.mergedTeacherIds ?? []
-                : []
-              : slot.teacherIds;
-            const partners = sameSubjectTeacherIds
-              .filter((id) => id !== teacher.id)
-              .map(
-                (id) =>
-                  teacherMap.get(id)?.code ||
-                  teacherMap.get(id)?.name.split(' ')[0] ||
-                  ''
-              )
-              .filter(Boolean);
-            const partnerText =
-              partners.length > 0 ? `+${partners.join('/')}` : undefined;
 
             rowMeta.push({
               type: 'slot',
@@ -1170,15 +1210,12 @@ export function exportTeacherTimetablePDF(
                       .join(' / ')
                   : cls?.name ?? 'Kelas',
               subjectText,
-              partnerText,
               slotKind: slot.slotKind,
-              isCoTeach: isMergedSlot
-                ? partners.length > 0
-                : Boolean(slot.isCoTeaching),
+              isCoTeach: false,
             });
             row.push('');
           }
-        }
+        });
         cellMeta.push(rowMeta);
         return row;
       });
@@ -1188,7 +1225,7 @@ export function exportTeacherTimetablePDF(
     autoTable(doc, {
       startY,
       margin: { left: 10, right: 10 },
-      head: [headRow],
+      head: headRows,
       body: bodyRows,
       theme: 'grid',
       styles: {
@@ -1205,9 +1242,9 @@ export function exportTeacherTimetablePDF(
         fillColor: [255, 255, 255],
         textColor: [0, 0, 0],
         fontStyle: 'bold',
-        fontSize: 6.4,
-        cellPadding: { top: 1, bottom: 1, left: 0.4, right: 0.4 },
-        minCellHeight: 11.5,
+        fontSize: 6.2,
+        cellPadding: { top: 0.8, bottom: 0.8, left: 0.3, right: 0.3 },
+        minCellHeight: hasTwinCols ? 5.8 : 11.5,
         lineColor: [0, 0, 0],
         lineWidth: 0.25,
       },
@@ -1227,7 +1264,7 @@ export function exportTeacherTimetablePDF(
         if (
           data.section === 'head' &&
           data.column.index >= 1 &&
-          headerPeriods[data.column.index - 1]?.kind === 'rehat'
+          teacherColumns[data.column.index - 1]?.isRehat
         ) {
           data.cell.styles.fontSize = 5.8;
         }
@@ -1237,17 +1274,18 @@ export function exportTeacherTimetablePDF(
       },
       didDrawCell: (data) => {
         if (data.section === 'body' && data.column.index >= 1) {
-          const pIdx = data.column.index - 1;
+          const colIdx = data.column.index - 1;
+          const col = teacherColumns[colIdx];
           const { x, y, width: w, height: h } = data.cell;
 
-          if (fullRehatCols.has(pIdx)) {
+          if (col?.isRehat) {
             if (data.row.index === 0) {
               drawVerticalRehat(doc, x, y, w, h);
             }
             return;
           }
 
-          const meta = cellMeta[data.row.index]?.[pIdx];
+          const meta = cellMeta[data.row.index]?.[colIdx];
           if (!meta) return;
 
           doc.setFillColor(255, 255, 255);
@@ -1465,32 +1503,41 @@ export function exportTimetableExcel(ctx: ExportContext): void {
     ['JADUAL WAKTU INDIVIDU GURU'],
     [],
   ];
-  const maxSlots = Math.max(kp27Periods.length, kssrPeriods.length);
-
   teachers.forEach((teacher) => {
     const tSlots = timetable.filter((s) => s.teacherIds.includes(teacher.id));
+    const tCols = buildTeacherDisplayColumns({
+      settings,
+      teacherSlots: tSlots,
+      subjectMap,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+    });
     teacherRows.push([
       `GURU: ${teacher.name} (${teacher.code})`,
       `Jumlah Masa: ${tSlots.length} / ${teacher.maxPeriodsPerWeek}`,
     ]);
     teacherRows.push([
       'Hari',
-      ...Array.from({ length: maxSlots }, (_, i) => `Slot ${i + 1}`),
+      ...tCols.map((col) =>
+        col.isRehat
+          ? `REHAT (${col.start}-${col.end})`
+          : `Slot ${col.periodNumber} (${col.start}-${col.end})`
+      ),
     ]);
     days.forEach((dayName, dayIndex) => {
       const row: (string | number)[] = [dayName];
-      for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
-        const matching = tSlots.filter(
-          (s) => s.dayIndex === dayIndex && s.periodIndex === pIdx
-        );
-        if (
-          matching.length === 0 &&
-          (kssrPeriods[pIdx]?.kind === 'rehat' ||
-            kp27Periods[pIdx]?.kind === 'rehat')
-        ) {
+      tCols.forEach((col) => {
+        if (col.isRehat) {
           row.push('REHAT');
-          continue;
+          return;
         }
+        const matching = tSlots.filter(
+          (s) =>
+            s.dayIndex === dayIndex &&
+            s.periodIndex === col.periodIndex &&
+            col.matchesSlot(s)
+        );
         row.push(
           matching
             .map((slot) => {
@@ -1524,7 +1571,7 @@ export function exportTimetableExcel(ctx: ExportContext): void {
             })
             .join(' | ')
         );
-      }
+      });
       teacherRows.push(row);
     });
     teacherRows.push([]);

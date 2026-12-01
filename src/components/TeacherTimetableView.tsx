@@ -8,9 +8,8 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
-  computeTrackPeriodTimes,
+  buildTeacherDisplayColumns,
   getDayNames,
-  getTrackForCurriculum,
 } from '../utils/timeSlots';
 import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
 import {
@@ -19,7 +18,6 @@ import {
   FileText,
   Lock,
   Printer,
-  Users,
 } from 'lucide-react';
 
 interface TeacherTimetableViewProps {
@@ -57,13 +55,8 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
   }, [teachers, selectedTeacherId]);
 
   const days = getDayNames(settings.dayPattern);
-  const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
-  const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
-  const maxSlots = Math.max(kp27Periods.length, kssrPeriods.length);
-
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
-  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
   const clashSlotIds = new Set(clashes.map((c) => c.slotId));
 
   const selectedTeacher =
@@ -71,18 +64,14 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
   const teacherSlots = timetable.filter((s) =>
     s.teacherIds.includes(selectedTeacherId)
   );
-  const teacherTracks = new Set(
-    teacherSlots.map((s) => {
-      const c = classMap.get(s.classId);
-      return getTrackForCurriculum(c?.defaultCurriculum ?? s.curriculum);
-    })
-  );
-  const primaryPeriods =
-    teacherTracks.size === 1 && teacherTracks.has('KP27')
-      ? kp27Periods
-      : kssrPeriods.length > 0
-      ? kssrPeriods
-      : kp27Periods;
+  const teacherColumns = selectedTeacher
+    ? buildTeacherDisplayColumns({
+        settings,
+        teacherSlots,
+        subjectMap,
+        classMap,
+      })
+    : [];
 
   return (
     <div className="space-y-5">
@@ -94,7 +83,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
               Jadual Individu Guru
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Papar jadual mingguan peribadi setiap guru termasuk waktu REHAT, slot terkunci dan rakan Co-Teaching.
+              Papar jadual mingguan peribadi setiap guru termasuk waktu REHAT, slot berkembar Pembentukan Karakter dan slot terkunci.
             </p>
           </div>
         </div>
@@ -210,39 +199,118 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
-                    <tr className="bg-teal-700 text-white">
-                      <th className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px]">
-                        Hari / Slot
-                      </th>
-                      {Array.from({ length: maxSlots }).map((_, idx) => {
-                        const pInfo =
-                          primaryPeriods[idx] ??
-                          kssrPeriods[idx] ??
-                          kp27Periods[idx];
-                        const isRehatCol = pInfo?.kind === 'rehat';
-                        return (
+                    {teacherColumns.some((c) => c.isTwin) ? (
+                      <>
+                        <tr className="bg-teal-700 text-white">
                           <th
-                            key={idx}
+                            rowSpan={2}
+                            className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px] align-middle"
+                          >
+                            Hari / Slot
+                          </th>
+                          {(() => {
+                            const cells: React.ReactNode[] = [];
+                            for (let i = 0; i < teacherColumns.length; i++) {
+                              const col = teacherColumns[i];
+                              const nextCol = teacherColumns[i + 1];
+                              if (
+                                col.isTwin &&
+                                col.subKind === 'pk' &&
+                                nextCol?.isTwin &&
+                                nextCol.subKind === 'pdp' &&
+                                nextCol.periodIndex === col.periodIndex
+                              ) {
+                                cells.push(
+                                  <th
+                                    key={`${col.periodIndex}_twin_top`}
+                                    colSpan={2}
+                                    className="px-1.5 py-1 text-center font-bold border-r border-b border-teal-500 align-middle"
+                                  >
+                                    <div className="text-[11px]">
+                                      Slot {col.periodNumber}
+                                    </div>
+                                  </th>
+                                );
+                                i++;
+                              } else {
+                                cells.push(
+                                  <th
+                                    key={col.key}
+                                    rowSpan={2}
+                                    className={`px-1.5 py-2 text-center font-bold border-r align-middle ${
+                                      col.isRehat
+                                        ? 'bg-amber-500 border-amber-400 w-[68px] min-w-[68px]'
+                                        : 'border-teal-600 min-w-[78px]'
+                                    }`}
+                                  >
+                                    <div className="text-[11px]">
+                                      {col.isRehat
+                                        ? 'REHAT'
+                                        : `Slot ${col.periodNumber}`}
+                                    </div>
+                                    <div
+                                      className={`text-[9.5px] font-mono-tabular font-normal whitespace-nowrap ${
+                                        col.isRehat
+                                          ? 'text-amber-50'
+                                          : 'text-teal-100'
+                                      }`}
+                                    >
+                                      {col.start}-{col.end}
+                                    </div>
+                                  </th>
+                                );
+                              }
+                            }
+                            return cells;
+                          })()}
+                        </tr>
+                        <tr className="bg-teal-700 text-white">
+                          {teacherColumns
+                            .filter((col) => col.isTwin)
+                            .map((col) => (
+                              <th
+                                key={`${col.key}_time`}
+                                className={`px-1.5 py-1 text-center font-mono-tabular font-normal text-[9.5px] whitespace-nowrap border-r min-w-[74px] ${
+                                  col.subKind === 'pk'
+                                    ? 'bg-indigo-700 border-indigo-500 text-indigo-100'
+                                    : 'bg-teal-700 border-teal-600 text-teal-100'
+                                }`}
+                              >
+                                {col.start}-{col.end}
+                              </th>
+                            ))}
+                        </tr>
+                      </>
+                    ) : (
+                      <tr className="bg-teal-700 text-white">
+                        <th className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px]">
+                          Hari / Slot
+                        </th>
+                        {teacherColumns.map((col) => (
+                          <th
+                            key={col.key}
                             className={`px-1.5 py-2 text-center font-bold border-r ${
-                              isRehatCol
+                              col.isRehat
                                 ? 'bg-amber-500 border-amber-400 w-[68px] min-w-[68px]'
                                 : 'border-teal-600 min-w-[78px]'
                             }`}
                           >
                             <div className="text-[11px]">
-                              {isRehatCol ? 'REHAT' : `Slot ${idx + 1}`}
+                              {col.isRehat
+                                ? 'REHAT'
+                                : `Slot ${col.periodNumber}`}
                             </div>
                             <div
                               className={`text-[9.5px] font-mono-tabular font-normal whitespace-nowrap ${
-                                isRehatCol ? 'text-amber-50' : 'text-teal-100'
+                                col.isRehat ? 'text-amber-50' : 'text-teal-100'
                               }`}
                             >
-                              {pInfo ? `${pInfo.start}-${pInfo.end}` : ''}
+                              {col.start}-{col.end}
                             </div>
                           </th>
-                        );
-                      })}
-                    </tr>
+                        ))}
+                      </tr>
+                    )}
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {days.map((dayName, dayIndex) => (
@@ -250,10 +318,23 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                         <td className="px-2.5 py-2 font-bold text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/70 border-r border-slate-200 dark:border-slate-800">
                           {dayName}
                         </td>
-                        {Array.from({ length: maxSlots }).map((_, pIdx) => {
+                        {teacherColumns.map((col) => {
+                          if (col.isRehat) {
+                            return (
+                              <td
+                                key={col.key}
+                                className="bg-amber-50 dark:bg-amber-950/40 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300 align-middle"
+                              >
+                                REHAT
+                              </td>
+                            );
+                          }
+
                           const matchingSlots = teacherSlots.filter(
                             (s) =>
-                              s.dayIndex === dayIndex && s.periodIndex === pIdx
+                              s.dayIndex === dayIndex &&
+                              s.periodIndex === col.periodIndex &&
+                              col.matchesSlot(s)
                           );
                           const hasMultiClash = matchingSlots.length > 1;
                           const slot = matchingSlots[0];
@@ -300,55 +381,19 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                           const isClash =
                             hasMultiClash ||
                             (slot ? clashSlotIds.has(slot.id) : false);
-                          const sameSubjectTeacherIds = slot
-                            ? isMergedSlot
-                              ? isPrimaryTeacherRole && !isMergedTeacherRole
-                                ? slot.primaryTeacherIds ?? []
-                                : isMergedTeacherRole && !isPrimaryTeacherRole
-                                ? slot.mergedTeacherIds ?? []
-                                : []
-                              : slot.teacherIds
-                            : [];
-                          const partners = sameSubjectTeacherIds
-                            .filter((id) => id !== selectedTeacher.id)
-                            .map(
-                              (id) =>
-                                teacherMap.get(id)?.code ||
-                                teacherMap.get(id)?.name.split(' ')[0] ||
-                                ''
-                            )
-                            .filter(Boolean);
-                          const isSameSubjectCoTeach = isMergedSlot
-                            ? partners.length > 0
-                            : Boolean(slot?.isCoTeaching);
-                          const isRehatSlot =
-                            matchingSlots.length === 0 &&
-                            (primaryPeriods[pIdx]?.kind === 'rehat' ||
-                              kssrPeriods[pIdx]?.kind === 'rehat' ||
-                              kp27Periods[pIdx]?.kind === 'rehat');
 
-                          if (isRehatSlot) {
-                            return (
-                              <td
-                                key={pIdx}
-                                className="bg-amber-50 dark:bg-amber-950/40 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300 align-middle"
-                              >
-                                REHAT
-                              </td>
-                            );
-                          }
-
+                          const isPk = slot?.slotKind === 'pembentukan_karakter';
                           const isLit = slot?.slotKind === 'literasi';
                           const isNum = slot?.slotKind === 'numerasi';
 
                           return (
                             <td
-                              key={pIdx}
+                              key={col.key}
                               className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle ${
                                 isClash
                                   ? 'bg-red-50 dark:bg-red-950/60'
-                                  : isSameSubjectCoTeach
-                                  ? 'co-teaching-slash-cell'
+                                  : isPk
+                                  ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
                                   : isLit
                                   ? 'bg-sky-50/70 dark:bg-sky-950/40'
                                   : isNum
@@ -396,13 +441,6 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                       {displaySubjText}
                                     </span>
                                   </div>
-
-                                  {partners.length > 0 && (
-                                    <div className="flex items-center justify-center gap-0.5 text-[9.5px] font-bold text-indigo-700 dark:text-indigo-300 font-mono-tabular">
-                                      <Users className="w-2.5 h-2.5" />+
-                                      {partners.join('/')}
-                                    </div>
-                                  )}
 
                                   {hasMultiClash && (
                                     <div className="text-[9.5px] font-bold text-red-700 dark:text-red-300">
