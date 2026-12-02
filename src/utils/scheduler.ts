@@ -1796,10 +1796,30 @@ export interface ReliefCandidateEvaluation {
   wouldHaveThreeConsecutive: boolean;
   wouldExceedSevenPeriods: boolean;
   isSuitable: boolean;
+  isCoTeachingPartner?: boolean;
   dailyPdpCount: number;
   dailyReliefCount: number;
   projectedDayTotal: number;
   statusTag: string;
+}
+
+export function getCoTeachingPartnerIdsForAbsentTeacher(
+  slot: TimetableSlot,
+  absentTeacherId: string
+): string[] {
+  if (!slot.teacherIds.includes(absentTeacherId)) return [];
+  if (slot.mergedSubjectId) {
+    const primaryIds =
+      slot.primaryTeacherIds ??
+      slot.teacherIds.filter((id) => !slot.mergedTeacherIds?.includes(id));
+    const mergedIds = slot.mergedTeacherIds ?? [];
+    const isMergedTeacherOnly =
+      mergedIds.includes(absentTeacherId) &&
+      !primaryIds.includes(absentTeacherId);
+    const groupIds = isMergedTeacherOnly ? mergedIds : primaryIds;
+    return groupIds.filter((id) => id !== absentTeacherId);
+  }
+  return slot.teacherIds.filter((id) => id !== absentTeacherId);
 }
 
 export function evaluateReliefCandidate(params: {
@@ -1813,6 +1833,8 @@ export function evaluateReliefCandidate(params: {
   currentDayReliefs: ReliefAssignment[];
   strategy?: ReliefStrategySettings;
   excludeAssignmentId?: string;
+  targetSlot?: TimetableSlot;
+  absentTeacherId?: string;
 }): ReliefCandidateEvaluation {
   const {
     teacherId,
@@ -1824,6 +1846,8 @@ export function evaluateReliefCandidate(params: {
     timetable,
     currentDayReliefs,
     excludeAssignmentId,
+    targetSlot,
+    absentTeacherId,
   } = params;
 
   const activeStrategy =
@@ -1833,7 +1857,25 @@ export function evaluateReliefCandidate(params: {
   const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
   const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
 
+  const isCoTeachingPartner = Boolean(
+    !isAbsent &&
+      targetSlot &&
+      (() => {
+        const refAbsentIds = absentTeacherId
+          ? [absentTeacherId]
+          : targetSlot.teacherIds.filter((tid) =>
+              absentTeacherIds.includes(tid)
+            );
+        return refAbsentIds.some((absId) =>
+          getCoTeachingPartnerIdsForAbsentTeacher(targetSlot, absId).includes(
+            teacherId
+          )
+        );
+      })()
+  );
+
   const regularDayIntervals: { start: number; end: number }[] = [];
+  const otherClassIntervals: { start: number; end: number }[] = [];
   let dailyPdpCount = 0;
 
   for (const s of timetable) {
@@ -1848,6 +1890,9 @@ export function evaluateReliefCandidate(params: {
     );
     if (!iv) continue;
     regularDayIntervals.push({ start: iv.startMinutes, end: iv.endMinutes });
+    if (!isCoTeachingPartner || s.id !== targetSlot?.id) {
+      otherClassIntervals.push({ start: iv.startMinutes, end: iv.endMinutes });
+    }
     if ((s.slotKind ?? 'pdp') !== 'perhimpunan') {
       dailyPdpCount += 1;
     }
@@ -1876,7 +1921,7 @@ export function evaluateReliefCandidate(params: {
     }
   }
 
-  const isBusyInTimetable = regularDayIntervals.some((dIv) =>
+  const isBusyInTimetable = otherClassIntervals.some((dIv) =>
     intervalsOverlap(
       dIv.start,
       dIv.end,
@@ -1896,16 +1941,23 @@ export function evaluateReliefCandidate(params: {
 
   const cap = activeStrategy.maxDailyReliefPerTeacher;
   const exceedsDailyCap =
-    cap !== null && cap !== undefined && dailyReliefCount >= cap;
+    !isCoTeachingPartner &&
+    cap !== null &&
+    cap !== undefined &&
+    dailyReliefCount >= cap;
 
   const combinedIntervals = [...regularDayIntervals, ...reliefIntervals];
-  const wouldHaveThreeConsecutive = hasThreeConsecutivePeriods(
-    combinedIntervals,
-    [{ start: targetInterval.startMinutes, end: targetInterval.endMinutes }]
-  );
+  const wouldHaveThreeConsecutive =
+    !isCoTeachingPartner &&
+    hasThreeConsecutivePeriods(combinedIntervals, [
+      { start: targetInterval.startMinutes, end: targetInterval.endMinutes },
+    ]);
 
-  const projectedDayTotal = dailyPdpCount + dailyReliefCount + 1;
-  const wouldExceedSevenPeriods = projectedDayTotal > 7;
+  const projectedDayTotal = isCoTeachingPartner
+    ? dailyPdpCount + dailyReliefCount
+    : dailyPdpCount + dailyReliefCount + 1;
+  const wouldExceedSevenPeriods =
+    !isCoTeachingPartner && projectedDayTotal > 7;
 
   const failsThreeConsecutive =
     activeStrategy.avoidThreeConsecutivePeriods && wouldHaveThreeConsecutive;
@@ -1915,7 +1967,9 @@ export function evaluateReliefCandidate(params: {
   const isSuitable =
     isFree && !exceedsDailyCap && !failsThreeConsecutive && !failsOverSeven;
 
-  let statusTag = 'Sesuai';
+  let statusTag = isCoTeachingPartner
+    ? 'Rakan Co-Teaching (Disyorkan)'
+    : 'Sesuai';
   if (isAbsent) {
     statusTag = 'Tidak Hadir';
   } else if (isBusyInTimetable) {
@@ -1940,6 +1994,7 @@ export function evaluateReliefCandidate(params: {
     wouldHaveThreeConsecutive,
     wouldExceedSevenPeriods,
     isSuitable,
+    isCoTeachingPartner,
     dailyPdpCount,
     dailyReliefCount,
     projectedDayTotal,
@@ -2058,10 +2113,11 @@ export function generateDailyRelief(params: {
     );
     if (!iv) continue;
     const absentInSlot = slot.teacherIds.filter((tid) => absentSet.has(tid));
-    const presentCoTeachers = slot.teacherIds.filter(
-      (tid) => !absentSet.has(tid)
-    );
     for (const absentTid of absentInSlot) {
+      const presentCoTeachers = getCoTeachingPartnerIdsForAbsentTeacher(
+        slot,
+        absentTid
+      ).filter((tid) => !absentSet.has(tid));
       const isMergedSubjectTeacher =
         Boolean(slot.mergedSubjectId) &&
         Boolean(slot.mergedTeacherIds?.includes(absentTid)) &&
@@ -2166,10 +2222,37 @@ export function generateDailyRelief(params: {
     });
   };
 
+  const findAvailableCoTeachingPartner = (
+    task: PendingReliefTask
+  ): Teacher | null => {
+    if (task.presentCoTeachers.length === 0) return null;
+    const candidates = task.presentCoTeachers
+      .map((tid) => teachers.find((t) => t.id === tid))
+      .filter((t): t is Teacher => Boolean(t))
+      .filter((t) => {
+        if (absentSet.has(t.id)) return false;
+        const relIvs = assignedReliefIntervals.get(t.id) ?? [];
+        return !relIvs.some((rIv) =>
+          intervalsOverlap(
+            rIv.start,
+            rIv.end,
+            task.iv.startMinutes,
+            task.iv.endMinutes
+          )
+        );
+      });
+    if (candidates.length === 0) return null;
+    sortCandidates(candidates);
+    return candidates[0];
+  };
+
   const assignTeacherToTask = (
     task: PendingReliefTask,
     chosen: Teacher | null
   ): ReliefAssignment => {
+    const isCoPartnerChosen = Boolean(
+      chosen && task.presentCoTeachers.includes(chosen.id)
+    );
     if (chosen) {
       dailyReliefCount.set(chosen.id, (dailyReliefCount.get(chosen.id) ?? 0) + 1);
       const relList = assignedReliefIntervals.get(chosen.id) ?? [];
@@ -2180,7 +2263,9 @@ export function generateDailyRelief(params: {
       assignedReliefIntervals.set(chosen.id, relList);
     }
 
-    const baseNote = task.slot.mergedSubjectId
+    const baseNote = isCoPartnerChosen
+      ? 'Cadangan Auto: Rakan Co-Teaching'
+      : task.slot.mergedSubjectId
       ? 'Subjek Merge (guru pasangan masih mengajar)'
       : task.presentCoTeachers.length > 0
       ? 'Co-Teaching (rakan guru masih hadir)'
@@ -2231,6 +2316,38 @@ export function generateDailyRelief(params: {
           visited[j] = true;
           lastTask = nextTask;
         }
+      }
+
+      // Prioritize present co-teaching partner(s) first for co-teaching slots
+      const clusterHasCoTeachers = clusterIndices.some(
+        (idx) => tasks[idx].presentCoTeachers.length > 0
+      );
+      if (clusterHasCoTeachers) {
+        let allCoveredByPartner = true;
+        for (const idx of clusterIndices) {
+          const partner = findAvailableCoTeachingPartner(tasks[idx]);
+          if (partner) {
+            assignmentsByTaskIndex[idx] = assignTeacherToTask(
+              tasks[idx],
+              partner
+            );
+          } else {
+            allCoveredByPartner = false;
+          }
+        }
+        if (allCoveredByPartner) continue;
+        for (const idx of clusterIndices) {
+          if (assignmentsByTaskIndex[idx]) continue;
+          const cands = teachers.filter((t) =>
+            canTeacherTakeIntervals(t.id, [tasks[idx].iv])
+          );
+          sortCandidates(cands);
+          assignmentsByTaskIndex[idx] = assignTeacherToTask(
+            tasks[idx],
+            cands[0] ?? null
+          );
+        }
+        continue;
       }
 
       if (clusterIndices.length >= 2) {
@@ -2298,6 +2415,11 @@ export function generateDailyRelief(params: {
   } else {
     for (let i = 0; i < tasks.length; i++) {
       const task = tasks[i];
+      const coPartner = findAvailableCoTeachingPartner(task);
+      if (coPartner) {
+        assignmentsByTaskIndex[i] = assignTeacherToTask(task, coPartner);
+        continue;
+      }
       const candidates = teachers.filter((t) =>
         canTeacherTakeIntervals(t.id, [task.iv])
       );

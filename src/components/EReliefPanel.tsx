@@ -691,42 +691,59 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                                 }`}
                               >
                                 <option value="">-- Tiada Guru Lapang --</option>
-                                {teachers
-                                  .filter((t) => !currentAttendance.absentTeachers[t.id])
-                                  .map((t) => {
-                                    const targetSlot = timetable.find(
-                                      (s) => s.id === rel.slotId
-                                    );
-                                    const targetIv = targetSlot
-                                      ? getSlotClockInterval(
-                                          targetSlot,
-                                          classMap,
-                                          kp27Periods,
-                                          kssrPeriods,
-                                          settings
-                                        )
-                                      : null;
-                                    const ev = targetIv
-                                      ? evaluateReliefCandidate({
-                                          teacherId: t.id,
-                                          dayIndex: effectiveDayIndex,
-                                          targetInterval: targetIv,
-                                          absentTeacherIds,
-                                          settings,
-                                          classes,
-                                          timetable,
-                                          currentDayReliefs: currentReliefs,
-                                          strategy: activeStrategy,
-                                          excludeAssignmentId: rel.id,
-                                        })
-                                      : null;
-                                    return (
-                                      <option key={t.id} value={t.id}>
-                                        {t.name} ({t.code}){' '}
-                                        {ev ? `[${ev.statusTag}]` : ''}
-                                      </option>
-                                    );
-                                  })}
+                                {(() => {
+                                  const targetSlot = timetable.find(
+                                    (s) => s.id === rel.slotId
+                                  );
+                                  const targetIv = targetSlot
+                                    ? getSlotClockInterval(
+                                        targetSlot,
+                                        classMap,
+                                        kp27Periods,
+                                        kssrPeriods,
+                                        settings
+                                      )
+                                    : null;
+                                  const evaluatedList = teachers
+                                    .filter(
+                                      (t) =>
+                                        !currentAttendance.absentTeachers[t.id]
+                                    )
+                                    .map((t) => ({
+                                      teacher: t,
+                                      ev: targetIv
+                                        ? evaluateReliefCandidate({
+                                            teacherId: t.id,
+                                            dayIndex: effectiveDayIndex,
+                                            targetInterval: targetIv,
+                                            absentTeacherIds,
+                                            settings,
+                                            classes,
+                                            timetable,
+                                            currentDayReliefs: currentReliefs,
+                                            strategy: activeStrategy,
+                                            excludeAssignmentId: rel.id,
+                                            targetSlot,
+                                            absentTeacherId: rel.absentTeacherId,
+                                          })
+                                        : null,
+                                    }))
+                                    .sort((a, b) => {
+                                      const aCo = a.ev?.isCoTeachingPartner ? 1 : 0;
+                                      const bCo = b.ev?.isCoTeachingPartner ? 1 : 0;
+                                      if (aCo !== bCo) return bCo - aCo;
+                                      const aSuit = a.ev?.isSuitable ? 1 : 0;
+                                      const bSuit = b.ev?.isSuitable ? 1 : 0;
+                                      return bSuit - aSuit;
+                                    });
+
+                                  return evaluatedList.map(({ teacher: t, ev }) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.name} ({t.code}){' '}
+                                      {ev ? `[${ev.statusTag}]` : ''}
+                                    </option>
+                                  ));
+                                })()}
                               </select>
                             </div>
                           </td>

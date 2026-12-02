@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_RELIEF_STRATEGY,
   evaluateReliefCandidate,
+  getCoTeachingPartnerIdsForAbsentTeacher,
   getSlotClockInterval,
 } from '../utils/scheduler';
 import { CheckCircle2, Users, X } from 'lucide-react';
@@ -341,6 +342,34 @@ export const ReliefMasterScheduleModal: React.FC<
                                   ? teacherMap.get(matchingRel.reliefTeacherId)
                                   : undefined;
 
+                              const coTeachingRelObj =
+                                !isAbsentTeacher && isViewingEffectiveDay
+                                  ? currentReliefs.find(
+                                      (r) =>
+                                        r.slotId === teachingSlot.id &&
+                                        getCoTeachingPartnerIdsForAbsentTeacher(
+                                          teachingSlot,
+                                          r.absentTeacherId
+                                        ).includes(t.id)
+                                    )
+                                  : undefined;
+                              const isAssignedCoTeacherHere = Boolean(
+                                coTeachingRelObj &&
+                                  coTeachingRelObj.reliefTeacherId === t.id
+                              );
+                              const isCoTeacherForFocusedSlot = Boolean(
+                                !isAbsentTeacher &&
+                                  isFocusedAbsentSlot &&
+                                  teachingSlot.teacherIds.some(
+                                    (tid) =>
+                                      absentSet.has(tid) &&
+                                      getCoTeachingPartnerIdsForAbsentTeacher(
+                                        teachingSlot,
+                                        tid
+                                      ).includes(t.id)
+                                  )
+                              );
+
                               return (
                                 <td
                                   key={p.id}
@@ -369,6 +398,37 @@ export const ReliefMasterScheduleModal: React.FC<
                                           Ganti: {reliefTeacher.code}
                                         </div>
                                       )}
+                                    </button>
+                                  ) : isAssignedCoTeacherHere ? (
+                                    <div className="rounded px-1.5 py-1 bg-emerald-600 text-white border border-emerald-700 font-bold">
+                                      <div className="font-bold truncate">
+                                        {cls?.name ?? 'Kelas'}
+                                      </div>
+                                      <div className="flex items-center gap-1 text-[9px] truncate">
+                                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                        <span>Ganti (Co-Teach)</span>
+                                      </div>
+                                    </div>
+                                  ) : isCoTeacherForFocusedSlot &&
+                                    coTeachingRelObj &&
+                                    onAssignReliefTeacher ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onAssignReliefTeacher(
+                                          coTeachingRelObj.id,
+                                          t.id
+                                        )
+                                      }
+                                      className="w-full text-left rounded px-1.5 py-1 bg-emerald-100 dark:bg-emerald-950/75 border border-emerald-500 text-emerald-950 dark:text-emerald-100 hover:bg-emerald-200 transition-colors"
+                                      title={`Rakan Co-Teaching — klik untuk tugaskan ${t.name} mengganti`}
+                                    >
+                                      <div className="font-bold truncate">
+                                        {cls?.name ?? 'Kelas'}
+                                      </div>
+                                      <div className="text-[9px] font-bold truncate">
+                                        Rakan Co-Teach · Sesuai
+                                      </div>
                                     </button>
                                   ) : (
                                     <div className="rounded px-1.5 py-1 border bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200">
@@ -496,6 +556,8 @@ export const ReliefMasterScheduleModal: React.FC<
                                 currentDayReliefs: reliefsForEvaluation,
                                 strategy: activeStrategy,
                                 excludeAssignmentId: relObj?.id,
+                                targetSlot: targetAbs,
+                                absentTeacherId: relObj?.absentTeacherId,
                               });
 
                               if (ev.isSuitable) {
