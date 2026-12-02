@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   DailyAttendanceRecord,
   ReliefAssignment,
+  ReliefStrategySettings,
   SchoolClass,
   SchoolSettings,
   Subject,
@@ -13,20 +14,30 @@ import {
   getDayIndexForDate,
   getDayNames,
   getTrackForCurriculum,
-  intervalsOverlap,
 } from '../utils/timeSlots';
-import { generateDailyRelief, getSlotClockInterval } from '../utils/scheduler';
+import {
+  DEFAULT_RELIEF_STRATEGY,
+  evaluateReliefCandidate,
+  generateDailyRelief,
+  getSlotClockInterval,
+} from '../utils/scheduler';
 import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
+import { ReliefStrategyModal } from './ReliefStrategyModal';
+import { ReliefMasterScheduleModal } from './ReliefMasterScheduleModal';
 import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
   FileSpreadsheet,
   FileText,
+  HelpCircle,
   Printer,
+  SlidersHorizontal,
   Sparkles,
   UserCheck,
+  Users,
   UserX,
+  X,
 } from 'lucide-react';
 
 interface EReliefPanelProps {
@@ -39,6 +50,7 @@ interface EReliefPanelProps {
   reliefByDate: Record<string, ReliefAssignment[]>;
   onUpdateAttendance: (date: string, record: DailyAttendanceRecord) => void;
   onSaveReliefForDate: (date: string, assignments: ReliefAssignment[]) => void;
+  onUpdateReliefStrategy: (strategy: ReliefStrategySettings) => void;
   onExportReliefPDF: (
     date: string,
     dayName: string,
@@ -79,11 +91,17 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
   reliefByDate,
   onUpdateAttendance,
   onSaveReliefForDate,
+  onUpdateReliefStrategy,
   onExportReliefPDF,
   onExportReliefExcel,
 }) => {
   const todayStr = formatDateLocal(new Date());
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [strategyModalOpen, setStrategyModalOpen] = useState(false);
+  const [masterModalOpen, setMasterModalOpen] = useState(false);
+  const [guideModalOpen, setGuideModalOpen] = useState(false);
+
+  const activeStrategy = settings.reliefStrategy ?? DEFAULT_RELIEF_STRATEGY;
 
   const days = getDayNames(settings.dayPattern);
   const detectedDayIndex = getDayIndexForDate(selectedDate, settings.dayPattern);
@@ -175,7 +193,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
     });
   };
 
-  const handleGenerateRelief = () => {
+  const handleGenerateRelief = (overrideStrategy?: ReliefStrategySettings) => {
     const generated = generateDailyRelief({
       date: selectedDate,
       dayIndex: effectiveDayIndex,
@@ -185,6 +203,7 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
       classes,
       timetable,
       existingReliefByDate: reliefByDate,
+      strategy: overrideStrategy ?? activeStrategy,
     });
     onSaveReliefForDate(selectedDate, generated);
   };
@@ -201,41 +220,22 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
     onSaveReliefForDate(selectedDate, updated);
   };
 
-  // Helper to check if a candidate teacher is free during a relief slot's clock interval
-  const isTeacherBusyInTimetableAt = (
-    teacherId: string,
-    slotId: string
-  ): boolean => {
-    const targetSlot = timetable.find((s) => s.id === slotId);
-    if (!targetSlot) return false;
-    const targetIv = getSlotClockInterval(
-      targetSlot,
-      classMap,
-      kp27Periods,
-      kssrPeriods,
-      settings
-    );
-    if (!targetIv) return false;
-
-    return timetable.some((s) => {
-      if (s.dayIndex !== effectiveDayIndex) return false;
-      if (!s.teacherIds.includes(teacherId)) return false;
-      const iv = getSlotClockInterval(
-        s,
-        classMap,
-        kp27Periods,
-        kssrPeriods,
-        settings
-      );
-      if (!iv) return false;
-      return intervalsOverlap(
-        iv.startMinutes,
-        iv.endMinutes,
-        targetIv.startMinutes,
-        targetIv.endMinutes
-      );
-    });
-  };
+  const strategySummaryParts = [
+    activeStrategy.distributionMode === 'split_one'
+      ? 'Pecahan 1 Waktu'
+      : activeStrategy.distributionMode === 'balanced_lightest'
+      ? 'Agihan Seimbang Rata'
+      : 'Kekalkan Guru Sama',
+    activeStrategy.maxDailyReliefPerTeacher
+      ? `Had ${activeStrategy.maxDailyReliefPerTeacher}/hari`
+      : 'Tiada had harian',
+  ];
+  if (activeStrategy.avoidThreeConsecutivePeriods) {
+    strategySummaryParts.push('Elak 3 berkembar');
+  }
+  if (activeStrategy.avoidOverSevenPeriodsPerDay) {
+    strategySummaryParts.push('Elak >7 masa');
+  }
 
   const savedDatesList = Object.keys(reliefByDate)
     .filter((d) => (reliefByDate[d]?.length ?? 0) > 0)
@@ -265,6 +265,31 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setGuideModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            Panduan e-Relief Guru
+          </button>
+          <button
+            type="button"
+            disabled={timetable.length === 0}
+            onClick={() => setMasterModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Users className="w-3.5 h-3.5" />
+            Papar Matriks Guru
+          </button>
+          <button
+            type="button"
+            onClick={() => setStrategyModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            Strategi Agihan Relief
+          </button>
           <button
             type="button"
             disabled={currentReliefs.length === 0}
@@ -415,24 +440,38 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Left Column: Daily Teacher Attendance */}
           <div className="no-print xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-4 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Kehadiran Guru ({selectedDate})
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
-                  Hadir: {presentCount} · Tidak Hadir: {absentTeacherIds.length} · Slot Terjejas: {affectedSlotsEstimate}
-                </p>
+            <div className="px-4 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Kehadiran Guru ({selectedDate})
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                    Hadir: {presentCount} · Tidak Hadir: {absentTeacherIds.length} · Slot Terjejas: {affectedSlotsEstimate}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={absentTeacherIds.length === 0}
+                  onClick={() => handleGenerateRelief()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Jana Relief Auto
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={absentTeacherIds.length === 0}
-                onClick={handleGenerateRelief}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Jana Relief Auto
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                <span className="truncate">
+                  Strategi: {strategySummaryParts.join(' · ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStrategyModalOpen(true)}
+                  className="text-blue-600 dark:text-blue-400 font-semibold hover:underline whitespace-nowrap shrink-0"
+                >
+                  Ubah Strategi
+                </button>
+              </div>
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
@@ -655,14 +694,36 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                                 {teachers
                                   .filter((t) => !currentAttendance.absentTeachers[t.id])
                                   .map((t) => {
-                                    const busy = isTeacherBusyInTimetableAt(
-                                      t.id,
-                                      rel.slotId
+                                    const targetSlot = timetable.find(
+                                      (s) => s.id === rel.slotId
                                     );
+                                    const targetIv = targetSlot
+                                      ? getSlotClockInterval(
+                                          targetSlot,
+                                          classMap,
+                                          kp27Periods,
+                                          kssrPeriods,
+                                          settings
+                                        )
+                                      : null;
+                                    const ev = targetIv
+                                      ? evaluateReliefCandidate({
+                                          teacherId: t.id,
+                                          dayIndex: effectiveDayIndex,
+                                          targetInterval: targetIv,
+                                          absentTeacherIds,
+                                          settings,
+                                          classes,
+                                          timetable,
+                                          currentDayReliefs: currentReliefs,
+                                          strategy: activeStrategy,
+                                          excludeAssignmentId: rel.id,
+                                        })
+                                      : null;
                                     return (
                                       <option key={t.id} value={t.id}>
                                         {t.name} ({t.code}){' '}
-                                        {busy ? '[Ada Kelas]' : '[Lapang]'}
+                                        {ev ? `[${ev.statusTag}]` : ''}
                                       </option>
                                     );
                                   })}
@@ -676,6 +737,121 @@ export const EReliefPanel: React.FC<EReliefPanelProps> = ({
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      <ReliefStrategyModal
+        open={strategyModalOpen}
+        strategy={activeStrategy}
+        hasAbsentTeachers={absentTeacherIds.length > 0}
+        onChangeStrategy={onUpdateReliefStrategy}
+        onApplyAndRegenerate={() => handleGenerateRelief(activeStrategy)}
+        onClose={() => setStrategyModalOpen(false)}
+      />
+
+      <ReliefMasterScheduleModal
+        open={masterModalOpen}
+        selectedDate={selectedDate}
+        effectiveDayIndex={effectiveDayIndex}
+        settings={settings}
+        teachers={teachers}
+        classes={classes}
+        subjects={subjects}
+        timetable={timetable}
+        absentTeacherIds={absentTeacherIds}
+        currentReliefs={currentReliefs}
+        strategy={activeStrategy}
+        onAssignReliefTeacher={handleManualReliefTeacherChange}
+        onClose={() => setMasterModalOpen(false)}
+      />
+
+      {guideModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="e-relief-guide-title"
+          onClick={() => setGuideModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 no-glass rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                  <HelpCircle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3
+                    id="e-relief-guide-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    Panduan e-Relief Guru
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Langkah ringkas pengurusan guru ganti harian.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideModalOpen(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-3 text-sm text-slate-700 dark:text-slate-200">
+              <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0 font-mono-tabular">
+                  1
+                </span>
+                <p className="text-xs sm:text-sm leading-relaxed">
+                  Klik <strong>Hadir</strong> untuk tukar status kehadiran guru dan tentukan sebab tidak hadir guru.
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0 font-mono-tabular">
+                  2
+                </span>
+                <p className="text-xs sm:text-sm leading-relaxed">
+                  Klik <strong>Jana Relief Auto</strong>.
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0 font-mono-tabular">
+                  3
+                </span>
+                <p className="text-xs sm:text-sm leading-relaxed">
+                  Klik <strong>Papar Matriks Guru</strong> untuk lihat semula kekosongan dan ubah tetapan relief. Perubahan di Matriks Guru akan mengubah tetapan di Jadual e-Relief.
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0 font-mono-tabular">
+                  4
+                </span>
+                <p className="text-xs sm:text-sm leading-relaxed">
+                  Klik <strong>Eksport PDF</strong> / <strong>Eksport Excel</strong> jika telah berpuas hati.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGuideModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 whitespace-nowrap"
+              >
+                Faham &amp; Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  DailyAttendanceRecord,
+  ReliefAssignment,
   ScheduleTrack,
   SchoolClass,
   SchoolSettings,
@@ -15,7 +17,10 @@ import {
   getMaxSlotsForDay,
   getTrackForCurriculum,
 } from '../utils/timeSlots';
-import { getClassTeacherDisplayName } from '../utils/exportTimetable';
+import {
+  formatDateDDMMYYYY,
+  getClassTeacherDisplayName,
+} from '../utils/exportTimetable';
 import {
   Calendar,
   ChevronLeft,
@@ -29,7 +34,14 @@ import {
 export type PdfPreviewRequest =
   | { mode: 'class'; classId: string | 'ALL' }
   | { mode: 'teacher'; teacherId: string | 'ALL' }
-  | { mode: 'master' };
+  | { mode: 'master' }
+  | {
+      mode: 'relief';
+      date: string;
+      dayName: string;
+      attendance?: DailyAttendanceRecord;
+      assignments: ReliefAssignment[];
+    };
 
 interface PdfPreviewModalProps {
   request: PdfPreviewRequest | null;
@@ -116,6 +128,26 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         teacher,
       }));
     }
+    if (request.mode === 'relief') {
+      const chunks: {
+        key: string;
+        label: string;
+        date: string;
+        dayName: string;
+        slips: ReliefAssignment[];
+      }[] = [];
+      for (let i = 0; i < request.assignments.length; i += 12) {
+        const slice = request.assignments.slice(i, i + 12);
+        chunks.push({
+          key: `relief_p_${i}`,
+          label: `Halaman ${Math.floor(i / 12) + 1} (Slip ${i + 1}${slice.length > 1 ? `-${i + slice.length}` : ''})`,
+          date: request.date,
+          dayName: request.dayName,
+          slips: slice,
+        });
+      }
+      return chunks;
+    }
     const masterPages: {
       key: string;
       label: string;
@@ -195,11 +227,15 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   ? 'Jadual Kelas'
                   : request.mode === 'teacher'
                   ? 'Jadual Guru'
+                  : request.mode === 'relief'
+                  ? 'Slip Guru Ganti (e-Relief)'
                   : 'Jadual Induk'}
                 )
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Semak susun atur dan ubah tarikh berkuatkuasa sebelum memuat turun PDF.
+                {request.mode === 'relief'
+                  ? 'Semak susun atur slip jadual guru ganti sebelum memuat turun PDF.'
+                  : 'Semak susun atur dan ubah tarikh berkuatkuasa sebelum memuat turun PDF.'}
               </p>
             </div>
           </div>
@@ -227,59 +263,72 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
         {/* Editable Effective Date & Page Controls */}
         <div className="bg-slate-50 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>Tarikh Berkuatkuasa:</span>
-              <input
-                type="text"
-                value={effectiveDate}
-                onChange={(e) => handleEffectiveDateChange(e.target.value)}
-                placeholder="Contoh: ISNIN 8 JUN 2026"
-                className="w-52 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </label>
+          {request.mode === 'relief' ? (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300 font-medium">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                Tarikh: {formatDateDDMMYYYY(request.date)} ({request.dayName})
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-tabular">
+                {request.assignments.length} slip guru ganti (maks. 12 slip / A4)
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Tarikh Berkuatkuasa:</span>
+                <input
+                  type="text"
+                  value={effectiveDate}
+                  onChange={(e) => handleEffectiveDateChange(e.target.value)}
+                  placeholder="Contoh: ISNIN 8 JUN 2026"
+                  className="w-52 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
 
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-              <span>Tahun:</span>
-              <input
-                type="text"
-                value={schoolYear}
-                onChange={(e) => handleSchoolYearChange(e.target.value)}
-                placeholder="2026"
-                className="w-20 px-2.5 py-1.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span>Tahun:</span>
+                <input
+                  type="text"
+                  value={schoolYear}
+                  onChange={(e) => handleSchoolYearChange(e.target.value)}
+                  placeholder="2026"
+                  className="w-20 px-2.5 py-1.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
 
-            {request.mode === 'class' &&
-              currentPage &&
-              'cls' in currentPage && (
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>Guru Kelas ({currentPage.cls.name}):</span>
-                  <input
-                    type="text"
-                    value={
-                      currentPage.cls.classTeacherName !== undefined
-                        ? currentPage.cls.classTeacherName
-                        : getClassTeacherDisplayName(currentPage.cls, teachers)
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      onUpdateClass({
-                        ...currentPage.cls,
-                        classTeacherName: val,
-                        classTeacherId: val.trim()
-                          ? currentPage.cls.classTeacherId
-                          : undefined,
-                      });
-                    }}
-                    placeholder="Nama penuh guru kelas..."
-                    className="w-60 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </label>
-              )}
-          </div>
+              {request.mode === 'class' &&
+                currentPage &&
+                'cls' in currentPage && (
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Guru Kelas ({currentPage.cls.name}):</span>
+                    <input
+                      type="text"
+                      value={
+                        currentPage.cls.classTeacherName !== undefined
+                          ? currentPage.cls.classTeacherName
+                          : getClassTeacherDisplayName(currentPage.cls, teachers)
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateClass({
+                          ...currentPage.cls,
+                          classTeacherName: val,
+                          classTeacherId: val.trim()
+                            ? currentPage.cls.classTeacherId
+                            : undefined,
+                        });
+                      }}
+                      placeholder="Nama penuh guru kelas..."
+                      className="w-60 px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </label>
+                )}
+            </div>
+          )}
 
           {pages.length > 1 && (
             <div className="flex items-center gap-1.5">
@@ -1187,6 +1236,115 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 </div>
               );
             })()
+          ) : request.mode === 'relief' && 'slips' in currentPage ? (
+            <div className="print-paper bg-white text-black mx-auto max-w-[1040px] min-h-[710px] p-4 sm:p-5 shadow-lg border border-slate-300 rounded-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
+                {currentPage.slips.map((slip) => {
+                  const cls = classMap.get(slip.classId);
+                  const subj = subjectMap.get(slip.subjectId);
+                  const absTeacher = teacherMap.get(slip.absentTeacherId);
+                  const relTeacher = slip.reliefTeacherId
+                    ? teacherMap.get(slip.reliefTeacherId)
+                    : null;
+                  const formattedDate = formatDateDDMMYYYY(currentPage.date);
+                  const compactTime = slip.timeLabel.replace(/\s*-\s*/g, '-');
+
+                  return (
+                    <div
+                      key={slip.id}
+                      className="border-[1.5px] border-black rounded-lg px-2.5 py-2 bg-white text-black min-h-[212px] flex flex-col"
+                    >
+                      {/* Header: optional school logo + optional school name + slip title */}
+                      <div className="flex items-center gap-1.5 min-h-[30px] pb-1.5 border-b-[1.5px] border-black">
+                        {settings.schoolLogoDataUrl && (
+                          <img
+                            src={settings.schoolLogoDataUrl}
+                            alt="Logo Sekolah"
+                            className="w-7 h-7 object-contain shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 text-center min-w-0">
+                          {schoolNameUpper && (
+                            <div className="text-[10px] font-extrabold uppercase tracking-tight leading-tight truncate">
+                              {schoolNameUpper}
+                            </div>
+                          )}
+                          <div className="text-[7.5px] font-bold uppercase tracking-tight leading-tight mt-0.5">
+                            SLIP JADUAL GURU GANTI (RELIEF)
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Metadata Grid */}
+                      <div className="py-1.5 space-y-0.5 text-[8.5px] leading-snug">
+                        <div className="grid grid-cols-2 gap-1">
+                          <div className="truncate">
+                            <span className="text-slate-700">Tarikh: </span>
+                            <span className="font-extrabold font-mono-tabular">
+                              {formattedDate}
+                            </span>
+                          </div>
+                          <div className="truncate">
+                            <span className="text-slate-700">Hari: </span>
+                            <span className="font-extrabold uppercase">
+                              {currentPage.dayName}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-12 gap-1">
+                          <div className="col-span-7 truncate">
+                            <span className="text-slate-700">Slot &amp; Masa: </span>
+                            <span className="font-extrabold font-mono-tabular">
+                              Slot {slip.periodIndex + 1} ({compactTime})
+                            </span>
+                          </div>
+                          <div className="col-span-5 truncate">
+                            <span className="text-slate-700">Kelas: </span>
+                            <span className="font-extrabold uppercase">
+                              {cls?.name ?? 'KELAS'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="line-clamp-2">
+                          <span className="text-slate-700">Mata Pelajaran: </span>
+                          <span className="font-extrabold uppercase">
+                            {subj?.name || subj?.code || 'AKTIVITI'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Absent & Replacement Teachers */}
+                      <div className="pt-1 border-t border-slate-300 space-y-1.5">
+                        <div className="text-[8.5px] leading-snug line-clamp-2">
+                          <span className="text-slate-700">
+                            Guru Asal (Tidak Hadir):{' '}
+                          </span>
+                          <span className="font-extrabold uppercase">
+                            {absTeacher?.name ?? 'GURU'}
+                          </span>
+                        </div>
+
+                        <div className="bg-slate-50 border border-slate-300 rounded px-2 py-1.5">
+                          <div className="text-[6.8px] font-bold uppercase tracking-wide text-slate-600 leading-none">
+                            GURU PENGGANTI (RELIEF):
+                          </div>
+                          <div className="text-[9.5px] font-extrabold uppercase text-black leading-tight mt-0.5 line-clamp-2">
+                            {relTeacher ? relTeacher.name : 'TIADA GURU LAPANG'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Blank Catatan Aktiviti */}
+                      <div className="mt-auto pt-1.5 border-t border-slate-300 min-h-[26px]">
+                        <div className="text-[8px] font-bold text-slate-800">
+                          Catatan Aktiviti:
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

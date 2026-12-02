@@ -3,6 +3,7 @@ import {
   CurriculumType,
   GenerationReport,
   ReliefAssignment,
+  ReliefStrategySettings,
   ScheduleTrack,
   SchoolClass,
   SchoolSettings,
@@ -1745,6 +1746,207 @@ export function previewMoveClashes(params: {
   );
 }
 
+export const DEFAULT_RELIEF_STRATEGY: ReliefStrategySettings = {
+  distributionMode: 'split_one',
+  maxDailyReliefPerTeacher: null,
+  avoidThreeConsecutivePeriods: false,
+  avoidOverSevenPeriodsPerDay: true,
+  reliefPolicyVersion: 2,
+};
+
+export function hasThreeConsecutivePeriods(
+  existingIntervals: { start: number; end: number }[],
+  extraIntervals: { start: number; end: number }[] = []
+): boolean {
+  const combined = [...existingIntervals, ...extraIntervals];
+  if (combined.length < 3) return false;
+  const sorted = [...combined].sort(
+    (a, b) => a.start - b.start || a.end - b.end
+  );
+  const nonOverlapping: { start: number; end: number }[] = [];
+  for (const iv of sorted) {
+    const last = nonOverlapping[nonOverlapping.length - 1];
+    if (last && iv.start < last.end) {
+      last.end = Math.max(last.end, iv.end);
+    } else {
+      nonOverlapping.push({ start: iv.start, end: iv.end });
+    }
+  }
+  if (nonOverlapping.length < 3) return false;
+  let run = 1;
+  for (let i = 1; i < nonOverlapping.length; i++) {
+    const gap = nonOverlapping[i].start - nonOverlapping[i - 1].end;
+    if (gap <= 5) {
+      run += 1;
+      if (run >= 3) return true;
+    } else {
+      run = 1;
+    }
+  }
+  return false;
+}
+
+export interface ReliefCandidateEvaluation {
+  teacherId: string;
+  isAbsent: boolean;
+  isBusyInTimetable: boolean;
+  isBusyInRelief: boolean;
+  isFree: boolean;
+  exceedsDailyCap: boolean;
+  wouldHaveThreeConsecutive: boolean;
+  wouldExceedSevenPeriods: boolean;
+  isSuitable: boolean;
+  dailyPdpCount: number;
+  dailyReliefCount: number;
+  projectedDayTotal: number;
+  statusTag: string;
+}
+
+export function evaluateReliefCandidate(params: {
+  teacherId: string;
+  dayIndex: number;
+  targetInterval: { startMinutes: number; endMinutes: number };
+  absentTeacherIds: string[];
+  settings: SchoolSettings;
+  classes: SchoolClass[];
+  timetable: TimetableSlot[];
+  currentDayReliefs: ReliefAssignment[];
+  strategy?: ReliefStrategySettings;
+  excludeAssignmentId?: string;
+}): ReliefCandidateEvaluation {
+  const {
+    teacherId,
+    dayIndex,
+    targetInterval,
+    absentTeacherIds,
+    settings,
+    classes,
+    timetable,
+    currentDayReliefs,
+    excludeAssignmentId,
+  } = params;
+
+  const activeStrategy =
+    params.strategy ?? settings.reliefStrategy ?? DEFAULT_RELIEF_STRATEGY;
+  const isAbsent = absentTeacherIds.includes(teacherId);
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
+  const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
+
+  const regularDayIntervals: { start: number; end: number }[] = [];
+  let dailyPdpCount = 0;
+
+  for (const s of timetable) {
+    if (s.dayIndex !== dayIndex) continue;
+    if (!s.teacherIds.includes(teacherId)) continue;
+    const iv = getSlotClockInterval(
+      s,
+      classMap,
+      kp27Periods,
+      kssrPeriods,
+      settings
+    );
+    if (!iv) continue;
+    regularDayIntervals.push({ start: iv.startMinutes, end: iv.endMinutes });
+    if ((s.slotKind ?? 'pdp') !== 'perhimpunan') {
+      dailyPdpCount += 1;
+    }
+  }
+
+  const slotById = new Map(timetable.map((s) => [s.id, s]));
+  const reliefIntervals: { start: number; end: number }[] = [];
+  let dailyReliefCount = 0;
+
+  for (const rel of currentDayReliefs) {
+    if (excludeAssignmentId && rel.id === excludeAssignmentId) continue;
+    if (rel.reliefTeacherId !== teacherId) continue;
+    dailyReliefCount += 1;
+    const relSlot = slotById.get(rel.slotId);
+    if (relSlot) {
+      const iv = getSlotClockInterval(
+        relSlot,
+        classMap,
+        kp27Periods,
+        kssrPeriods,
+        settings
+      );
+      if (iv) {
+        reliefIntervals.push({ start: iv.startMinutes, end: iv.endMinutes });
+      }
+    }
+  }
+
+  const isBusyInTimetable = regularDayIntervals.some((dIv) =>
+    intervalsOverlap(
+      dIv.start,
+      dIv.end,
+      targetInterval.startMinutes,
+      targetInterval.endMinutes
+    )
+  );
+  const isBusyInRelief = reliefIntervals.some((rIv) =>
+    intervalsOverlap(
+      rIv.start,
+      rIv.end,
+      targetInterval.startMinutes,
+      targetInterval.endMinutes
+    )
+  );
+  const isFree = !isAbsent && !isBusyInTimetable && !isBusyInRelief;
+
+  const cap = activeStrategy.maxDailyReliefPerTeacher;
+  const exceedsDailyCap =
+    cap !== null && cap !== undefined && dailyReliefCount >= cap;
+
+  const combinedIntervals = [...regularDayIntervals, ...reliefIntervals];
+  const wouldHaveThreeConsecutive = hasThreeConsecutivePeriods(
+    combinedIntervals,
+    [{ start: targetInterval.startMinutes, end: targetInterval.endMinutes }]
+  );
+
+  const projectedDayTotal = dailyPdpCount + dailyReliefCount + 1;
+  const wouldExceedSevenPeriods = projectedDayTotal > 7;
+
+  const failsThreeConsecutive =
+    activeStrategy.avoidThreeConsecutivePeriods && wouldHaveThreeConsecutive;
+  const failsOverSeven =
+    activeStrategy.avoidOverSevenPeriodsPerDay && wouldExceedSevenPeriods;
+
+  const isSuitable =
+    isFree && !exceedsDailyCap && !failsThreeConsecutive && !failsOverSeven;
+
+  let statusTag = 'Sesuai';
+  if (isAbsent) {
+    statusTag = 'Tidak Hadir';
+  } else if (isBusyInTimetable) {
+    statusTag = 'Ada Kelas';
+  } else if (isBusyInRelief) {
+    statusTag = 'Ada Relief';
+  } else if (exceedsDailyCap) {
+    statusTag = `Had Penuh (${dailyReliefCount}/${cap})`;
+  } else if (failsOverSeven) {
+    statusTag = `Lapang · >7 Masa (${projectedDayTotal})`;
+  } else if (failsThreeConsecutive) {
+    statusTag = 'Lapang · 3 Masa Berkembar';
+  }
+
+  return {
+    teacherId,
+    isAbsent,
+    isBusyInTimetable,
+    isBusyInRelief,
+    isFree,
+    exceedsDailyCap,
+    wouldHaveThreeConsecutive,
+    wouldExceedSevenPeriods,
+    isSuitable,
+    dailyPdpCount,
+    dailyReliefCount,
+    projectedDayTotal,
+    statusTag,
+  };
+}
+
 export function generateDailyRelief(params: {
   date: string;
   dayIndex: number;
@@ -1754,6 +1956,7 @@ export function generateDailyRelief(params: {
   classes: SchoolClass[];
   timetable: TimetableSlot[];
   existingReliefByDate: Record<string, ReliefAssignment[]>;
+  strategy?: ReliefStrategySettings;
 }): ReliefAssignment[] {
   const {
     date,
@@ -1768,6 +1971,8 @@ export function generateDailyRelief(params: {
 
   if (absentTeacherIds.length === 0) return [];
 
+  const activeStrategy =
+    params.strategy ?? settings.reliefStrategy ?? DEFAULT_RELIEF_STRATEGY;
   const absentSet = new Set(absentTeacherIds);
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const kp27Periods = computeTrackPeriodTimes(settings, 'KP27');
@@ -1792,6 +1997,7 @@ export function generateDailyRelief(params: {
     string,
     { start: number; end: number }[]
   >();
+  const teacherDayPdpCount = new Map<string, number>();
   const teacherWeeklyCount = new Map<string, number>();
 
   for (const slot of timetable) {
@@ -1809,6 +2015,9 @@ export function generateDailyRelief(params: {
         const list = teacherDayIntervals.get(tid) ?? [];
         list.push({ start: iv.startMinutes, end: iv.endMinutes });
         teacherDayIntervals.set(tid, list);
+        if ((slot.slotKind ?? 'pdp') !== 'perhimpunan') {
+          teacherDayPdpCount.set(tid, (teacherDayPdpCount.get(tid) ?? 0) + 1);
+        }
       }
     }
   }
@@ -1830,8 +2039,15 @@ export function generateDailyRelief(params: {
     )
     .sort((a, b) => a.periodIndex - b.periodIndex);
 
-  const assignments: ReliefAssignment[] = [];
+  interface PendingReliefTask {
+    slot: TimetableSlot;
+    iv: { startMinutes: number; endMinutes: number; label: string };
+    absentTid: string;
+    presentCoTeachers: string[];
+    effectiveSubjectId: string;
+  }
 
+  const tasks: PendingReliefTask[] = [];
   for (const slot of affectedSlots) {
     const iv = getSlotClockInterval(
       slot,
@@ -1841,65 +2057,11 @@ export function generateDailyRelief(params: {
       settings
     );
     if (!iv) continue;
-
     const absentInSlot = slot.teacherIds.filter((tid) => absentSet.has(tid));
     const presentCoTeachers = slot.teacherIds.filter(
       (tid) => !absentSet.has(tid)
     );
-
     for (const absentTid of absentInSlot) {
-      // Find all present teachers who have NO overlapping PdP and NO overlapping relief at [iv.startMinutes, iv.endMinutes)
-      const candidates = teachers.filter((t) => {
-        if (absentSet.has(t.id)) return false;
-
-        const dayIvs = teacherDayIntervals.get(t.id) ?? [];
-        if (
-          dayIvs.some((dIv) =>
-            intervalsOverlap(dIv.start, dIv.end, iv.startMinutes, iv.endMinutes)
-          )
-        ) {
-          return false;
-        }
-
-        const relIvs = assignedReliefIntervals.get(t.id) ?? [];
-        if (
-          relIvs.some((rIv) =>
-            intervalsOverlap(rIv.start, rIv.end, iv.startMinutes, iv.endMinutes)
-          )
-        ) {
-          return false;
-        }
-
-        return true;
-      });
-
-      // Rank candidates fairly: fewest reliefs today, fewest historical reliefs, fewest classes today, lightest weekly load
-      candidates.sort((a, b) => {
-        const ra = dailyReliefCount.get(a.id) ?? 0;
-        const rb = dailyReliefCount.get(b.id) ?? 0;
-        if (ra !== rb) return ra - rb;
-
-        const ha = historicalReliefCount.get(a.id) ?? 0;
-        const hb = historicalReliefCount.get(b.id) ?? 0;
-        if (ha !== hb) return ha - hb;
-
-        const da = (teacherDayIntervals.get(a.id) ?? []).length;
-        const db = (teacherDayIntervals.get(b.id) ?? []).length;
-        if (da !== db) return da - db;
-
-        const wa = teacherWeeklyCount.get(a.id) ?? 0;
-        const wb = teacherWeeklyCount.get(b.id) ?? 0;
-        return wa - wb;
-      });
-
-      const chosen = candidates[0] ?? null;
-      if (chosen) {
-        dailyReliefCount.set(chosen.id, (dailyReliefCount.get(chosen.id) ?? 0) + 1);
-        const relList = assignedReliefIntervals.get(chosen.id) ?? [];
-        relList.push({ start: iv.startMinutes, end: iv.endMinutes });
-        assignedReliefIntervals.set(chosen.id, relList);
-      }
-
       const isMergedSubjectTeacher =
         Boolean(slot.mergedSubjectId) &&
         Boolean(slot.mergedTeacherIds?.includes(absentTid)) &&
@@ -1907,27 +2069,245 @@ export function generateDailyRelief(params: {
       const effectiveSubjectId = isMergedSubjectTeacher
         ? slot.mergedSubjectId!
         : slot.subjectId;
-
-      assignments.push({
-        id: `rel_${date}_${slot.id}_${absentTid}`,
-        date,
-        dayIndex,
-        slotId: slot.id,
-        classId: slot.classId,
-        periodIndex: slot.periodIndex,
-        timeLabel: iv.label,
-        curriculum: slot.curriculum,
-        subjectId: effectiveSubjectId,
-        absentTeacherId: absentTid,
-        reliefTeacherId: chosen ? chosen.id : null,
-        note: slot.mergedSubjectId
-          ? 'Subjek Merge (guru pasangan masih mengajar)'
-          : presentCoTeachers.length > 0
-          ? 'Co-Teaching (rakan guru masih hadir)'
-          : undefined,
+      tasks.push({
+        slot,
+        iv,
+        absentTid,
+        presentCoTeachers,
+        effectiveSubjectId,
       });
     }
   }
 
-  return assignments;
+  const canTeacherTakeIntervals = (
+    teacherId: string,
+    targetIvs: { startMinutes: number; endMinutes: number }[]
+  ): boolean => {
+    if (absentSet.has(teacherId)) return false;
+
+    const currentRel = dailyReliefCount.get(teacherId) ?? 0;
+    const cap = activeStrategy.maxDailyReliefPerTeacher;
+    if (cap !== null && cap !== undefined && currentRel + targetIvs.length > cap) {
+      return false;
+    }
+
+    const dayPdp = teacherDayPdpCount.get(teacherId) ?? 0;
+    if (
+      activeStrategy.avoidOverSevenPeriodsPerDay &&
+      dayPdp + currentRel + targetIvs.length > 7
+    ) {
+      return false;
+    }
+
+    const dayIvs = teacherDayIntervals.get(teacherId) ?? [];
+    const relIvs = assignedReliefIntervals.get(teacherId) ?? [];
+
+    for (const tIv of targetIvs) {
+      if (
+        dayIvs.some((dIv) =>
+          intervalsOverlap(dIv.start, dIv.end, tIv.startMinutes, tIv.endMinutes)
+        )
+      ) {
+        return false;
+      }
+      if (
+        relIvs.some((rIv) =>
+          intervalsOverlap(rIv.start, rIv.end, tIv.startMinutes, tIv.endMinutes)
+        )
+      ) {
+        return false;
+      }
+    }
+
+    if (activeStrategy.avoidThreeConsecutivePeriods) {
+      const combinedExisting = [...dayIvs, ...relIvs];
+      const extras = targetIvs.map((tIv) => ({
+        start: tIv.startMinutes,
+        end: tIv.endMinutes,
+      }));
+      if (hasThreeConsecutivePeriods(combinedExisting, extras)) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const sortCandidates = (candidates: Teacher[]) => {
+    candidates.sort((a, b) => {
+      const ra = dailyReliefCount.get(a.id) ?? 0;
+      const rb = dailyReliefCount.get(b.id) ?? 0;
+      const ha = historicalReliefCount.get(a.id) ?? 0;
+      const hb = historicalReliefCount.get(b.id) ?? 0;
+      const da = teacherDayPdpCount.get(a.id) ?? 0;
+      const db = teacherDayPdpCount.get(b.id) ?? 0;
+      const wa = teacherWeeklyCount.get(a.id) ?? 0;
+      const wb = teacherWeeklyCount.get(b.id) ?? 0;
+
+      if (activeStrategy.distributionMode === 'balanced_lightest') {
+        const totalDayA = da + ra;
+        const totalDayB = db + rb;
+        if (totalDayA !== totalDayB) return totalDayA - totalDayB;
+
+        const totalHistA = ha + ra;
+        const totalHistB = hb + rb;
+        if (totalHistA !== totalHistB) return totalHistA - totalHistB;
+
+        if (wa !== wb) return wa - wb;
+        return ra - rb;
+      }
+
+      // 'split_one' (default) & 'keep_same_double' fallback:
+      // Prioritize 0 reliefs today first (1 waktu dahulu & 1 waktu lain), then fewest daily reliefs
+      if (ra !== rb) return ra - rb;
+      if (ha !== hb) return ha - hb;
+      if (da !== db) return da - db;
+      return wa - wb;
+    });
+  };
+
+  const assignTeacherToTask = (
+    task: PendingReliefTask,
+    chosen: Teacher | null
+  ): ReliefAssignment => {
+    if (chosen) {
+      dailyReliefCount.set(chosen.id, (dailyReliefCount.get(chosen.id) ?? 0) + 1);
+      const relList = assignedReliefIntervals.get(chosen.id) ?? [];
+      relList.push({
+        start: task.iv.startMinutes,
+        end: task.iv.endMinutes,
+      });
+      assignedReliefIntervals.set(chosen.id, relList);
+    }
+
+    const baseNote = task.slot.mergedSubjectId
+      ? 'Subjek Merge (guru pasangan masih mengajar)'
+      : task.presentCoTeachers.length > 0
+      ? 'Co-Teaching (rakan guru masih hadir)'
+      : undefined;
+
+    return {
+      id: `rel_${date}_${task.slot.id}_${task.absentTid}`,
+      date,
+      dayIndex,
+      slotId: task.slot.id,
+      classId: task.slot.classId,
+      periodIndex: task.slot.periodIndex,
+      timeLabel: task.iv.label,
+      curriculum: task.slot.curriculum,
+      subjectId: task.effectiveSubjectId,
+      absentTeacherId: task.absentTid,
+      reliefTeacherId: chosen ? chosen.id : null,
+      note:
+        !chosen && !baseNote
+          ? 'Tiada guru lapang yang memenuhi syarat strategi'
+          : baseNote,
+    };
+  };
+
+  const assignmentsByTaskIndex = new Array<ReliefAssignment>(tasks.length);
+
+  if (activeStrategy.distributionMode === 'keep_same_double') {
+    // Group consecutive tasks for the same absent teacher & same class & subject
+    const visited = new Array<boolean>(tasks.length).fill(false);
+
+    for (let i = 0; i < tasks.length; i++) {
+      if (visited[i]) continue;
+      const clusterIndices = [i];
+      visited[i] = true;
+
+      let lastTask = tasks[i];
+      for (let j = i + 1; j < tasks.length; j++) {
+        if (visited[j]) continue;
+        const nextTask = tasks[j];
+        if (
+          nextTask.absentTid === lastTask.absentTid &&
+          nextTask.slot.classId === lastTask.slot.classId &&
+          nextTask.effectiveSubjectId === lastTask.effectiveSubjectId &&
+          nextTask.iv.startMinutes >= lastTask.iv.endMinutes &&
+          nextTask.iv.startMinutes - lastTask.iv.endMinutes <= 5
+        ) {
+          clusterIndices.push(j);
+          visited[j] = true;
+          lastTask = nextTask;
+        }
+      }
+
+      if (clusterIndices.length >= 2) {
+        const clusterIvs = clusterIndices.map((idx) => tasks[idx].iv);
+        const groupCandidates = teachers.filter((t) =>
+          canTeacherTakeIntervals(t.id, clusterIvs)
+        );
+        sortCandidates(groupCandidates);
+        const groupTeacher = groupCandidates[0] ?? null;
+
+        if (groupTeacher) {
+          for (const idx of clusterIndices) {
+            assignmentsByTaskIndex[idx] = assignTeacherToTask(
+              tasks[idx],
+              groupTeacher
+            );
+          }
+          continue;
+        }
+
+        // If cluster length >= 3 (e.g. blocked by 3 masa berkembar), try pairing first 2 slots
+        if (clusterIndices.length >= 3) {
+          const pairIvs = clusterIndices
+            .slice(0, 2)
+            .map((idx) => tasks[idx].iv);
+          const pairCandidates = teachers.filter((t) =>
+            canTeacherTakeIntervals(t.id, pairIvs)
+          );
+          sortCandidates(pairCandidates);
+          const pairTeacher = pairCandidates[0] ?? null;
+          if (pairTeacher) {
+            for (const idx of clusterIndices.slice(0, 2)) {
+              assignmentsByTaskIndex[idx] = assignTeacherToTask(
+                tasks[idx],
+                pairTeacher
+              );
+            }
+            for (const idx of clusterIndices.slice(2)) {
+              const cands = teachers.filter((t) =>
+                canTeacherTakeIntervals(t.id, [tasks[idx].iv])
+              );
+              sortCandidates(cands);
+              assignmentsByTaskIndex[idx] = assignTeacherToTask(
+                tasks[idx],
+                cands[0] ?? null
+              );
+            }
+            continue;
+          }
+        }
+      }
+
+      // Single slot or fallback per slot
+      for (const idx of clusterIndices) {
+        const cands = teachers.filter((t) =>
+          canTeacherTakeIntervals(t.id, [tasks[idx].iv])
+        );
+        sortCandidates(cands);
+        assignmentsByTaskIndex[idx] = assignTeacherToTask(
+          tasks[idx],
+          cands[0] ?? null
+        );
+      }
+    }
+  } else {
+    for (let i = 0; i < tasks.length; i++) {
+      const task = tasks[i];
+      const candidates = teachers.filter((t) =>
+        canTeacherTakeIntervals(t.id, [task.iv])
+      );
+      sortCandidates(candidates);
+      assignmentsByTaskIndex[i] = assignTeacherToTask(
+        task,
+        candidates[0] ?? null
+      );
+    }
+  }
+
+  return assignmentsByTaskIndex;
 }

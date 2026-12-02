@@ -24,6 +24,13 @@ export const DEFAULT_SETTINGS: SchoolSettings = {
   effectiveDate: '',
   schoolYear: String(new Date().getFullYear()),
   themeMode: 'light',
+  reliefStrategy: {
+    distributionMode: 'split_one',
+    maxDailyReliefPerTeacher: null,
+    avoidThreeConsecutivePeriods: false,
+    avoidOverSevenPeriodsPerDay: true,
+    reliefPolicyVersion: 2,
+  },
 };
 
 export function createEmptyState(): AppState {
@@ -81,6 +88,13 @@ export function loadStateFromStorage(): AppState {
           typeof rawSettings.kssrKssmMaxSlotsByDay === 'object'
             ? rawSettings.kssrKssmMaxSlotsByDay
             : {},
+        reliefStrategy: {
+          ...DEFAULT_SETTINGS.reliefStrategy!,
+          ...(rawSettings?.reliefStrategy ?? {}),
+          ...(Number(rawSettings?.reliefStrategy?.reliefPolicyVersion ?? 1) < 2
+            ? { avoidThreeConsecutivePeriods: false, reliefPolicyVersion: 2 }
+            : {}),
+        },
       },
       teachers: Array.isArray(parsed.teachers) ? parsed.teachers : [],
       classes: Array.isArray(parsed.classes) ? parsed.classes : [],

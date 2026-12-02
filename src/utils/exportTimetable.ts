@@ -1703,6 +1703,12 @@ export function exportTimetableExcel(ctx: ExportContext): void {
   XLSX.writeFile(wb, 'Jadual_Waktu_Sekolah.xlsx');
 }
 
+export function formatDateDDMMYYYY(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return dateStr;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
 export function exportReliefPDF(params: {
   date: string;
   dayName: string;
@@ -1720,7 +1726,6 @@ export function exportReliefPDF(params: {
     teachers,
     classes,
     subjects,
-    attendance,
     assignments,
   } = params;
 
@@ -1729,67 +1734,224 @@ export function exportReliefPDF(params: {
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
 
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text(`${getSchoolHeaderText(settings)} — REKOD e-RELIEF GURU`, 14, 14);
-
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'normal');
-  doc.text(
-    `Tarikh: ${date} (${dayName})  |  Jumlah Guru Tidak Hadir: ${
-      Object.keys(attendance?.absentTeachers ?? {}).length
-    }  |  Jumlah Slot Relief: ${assignments.length}`,
-    14,
-    21
+  const schoolNameUpper = settings.schoolName.trim().toUpperCase();
+  const hasLogo = Boolean(
+    settings.schoolLogoDataUrl &&
+      settings.schoolLogoDataUrl.startsWith('data:image/')
   );
+  const formattedDate = formatDateDDMMYYYY(date);
 
-  const headRow = [
-    'SLOT / MASA',
-    'KELAS',
-    'ALIRAN',
-    'SUBJEK',
-    'GURU TIDAK HADIR (SEBAB)',
-    'GURU RELIEF',
-    'CATATAN',
-  ];
+  // A4 Landscape: 297mm x 210mm -> 4 columns x 3 rows = 12 compact palm-sized slips per page
+  const pageWidth = 297;
+  const pageHeight = 210;
+  const marginX = 8;
+  const marginY = 8;
+  const gapX = 4;
+  const gapY = 4;
+  const cols = 4;
+  const rows = 3;
+  const perPage = cols * rows;
+  const cardWidth = (pageWidth - marginX * 2 - gapX * (cols - 1)) / cols; // 67.25mm
+  const cardHeight = (pageHeight - marginY * 2 - gapY * (rows - 1)) / rows; // 62mm
+  const padX = 2.5;
+  const innerW = cardWidth - padX * 2; // 62.25mm
 
-  const bodyRows = assignments.map((a) => {
+  const drawLabelValueInline = (
+    x: number,
+    y: number,
+    label: string,
+    value: string,
+    maxWidth: number,
+    maxLines = 1
+  ): number => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(label, x, y);
+    const labelW = doc.getTextWidth(label);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.7);
+    doc.setTextColor(0, 0, 0);
+    const availW = Math.max(10, maxWidth - labelW - 1);
+    const lines = doc.splitTextToSize(value, availW) as string[];
+    const clamped = lines.slice(0, maxLines);
+    if (lines.length > maxLines && clamped.length > 0) {
+      const lastIdx = clamped.length - 1;
+      clamped[lastIdx] = clamped[lastIdx].slice(0, -1).trimEnd() + '…';
+    }
+    doc.text(clamped, x + labelW + 1, y, { lineHeightFactor: 1.18 });
+    return clamped.length;
+  };
+
+  assignments.forEach((a, idx) => {
+    if (idx > 0 && idx % perPage === 0) {
+      doc.addPage('a4', 'landscape');
+    }
+    const posInPage = idx % perPage;
+    const col = posInPage % cols;
+    const row = Math.floor(posInPage / cols);
+    const cardX = marginX + col * (cardWidth + gapX);
+    const cardY = marginY + row * (cardHeight + gapY);
+
     const cls = classMap.get(a.classId);
     const subj = subjectMap.get(a.subjectId);
     const absTeacher = teacherMap.get(a.absentTeacherId);
     const relTeacher = a.reliefTeacherId
       ? teacherMap.get(a.reliefTeacherId)
       : null;
-    const reason = attendance?.absentTeachers?.[a.absentTeacherId]?.reason || '-';
 
-    return [
-      `S${a.periodIndex + 1} (${a.timeLabel})`,
-      cls?.name ?? 'Kelas',
-      a.curriculum,
-      subj?.name ?? 'Subjek',
-      `${absTeacher?.name ?? 'Guru'} (${reason})`,
-      relTeacher ? `${relTeacher.name} (${relTeacher.code})` : 'TIADA GURU LAPANG',
-      a.note ?? '-',
-    ];
-  });
+    const classText = (cls?.name ?? 'KELAS').toUpperCase();
+    const subjectText = (
+      subj?.name ||
+      subj?.code ||
+      'AKTIVITI'
+    ).toUpperCase();
+    const absentNameText = (absTeacher?.name ?? 'GURU').toUpperCase();
+    const reliefNameText = relTeacher
+      ? relTeacher.name.toUpperCase()
+      : 'TIADA GURU LAPANG';
+    const compactTime = a.timeLabel.replace(/\s*-\s*/g, '-');
 
-  autoTable(doc, {
-    startY: 26,
-    head: [headRow],
-    body: bodyRows,
-    theme: 'grid',
-    styles: {
-      fontSize: 8.5,
-      cellPadding: 2.5,
-      valign: 'middle',
-      lineColor: [203, 213, 225],
-      lineWidth: 0.25,
-    },
-    headStyles: {
-      fillColor: [180, 83, 9],
-      textColor: 255,
-      fontStyle: 'bold',
-    },
+    // Outer compact rounded border card
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.45);
+    doc.roundedRect(cardX, cardY, cardWidth, cardHeight, 2.2, 2.2, 'FD');
+
+    // Header: optional school logo on left + optional school name & slip title
+    if (hasLogo) {
+      drawSchoolLogoSafe(
+        doc,
+        settings.schoolLogoDataUrl,
+        cardX + padX,
+        cardY + 1.8,
+        7.4
+      );
+    }
+
+    const headerCenterX = hasLogo
+      ? cardX + padX + 8.5 + (innerW - 8.5) / 2
+      : cardX + cardWidth / 2;
+    const headerMaxW = hasLogo ? innerW - 9 : innerW;
+
+    if (schoolNameUpper) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(0, 0, 0);
+      doc.text(schoolNameUpper, headerCenterX, cardY + 5, {
+        align: 'center',
+        maxWidth: headerMaxW,
+      });
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.3);
+    doc.setTextColor(0, 0, 0);
+    doc.text(
+      'SLIP JADUAL GURU GANTI (RELIEF)',
+      headerCenterX,
+      schoolNameUpper ? cardY + 8.4 : cardY + 6.4,
+      { align: 'center', maxWidth: headerMaxW }
+    );
+
+    // Header divider line
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.4);
+    doc.line(cardX + padX, cardY + 10.6, cardX + cardWidth - padX, cardY + 10.6);
+
+    // Metadata rows
+    let cursorY = cardY + 13.8;
+    const leftX = cardX + padX;
+    const rightCol1 = cardX + 37.5;
+    drawLabelValueInline(leftX, cursorY, 'Tarikh:', formattedDate, 34);
+    drawLabelValueInline(
+      rightCol1,
+      cursorY,
+      'Hari:',
+      dayName.toUpperCase(),
+      cardX + cardWidth - padX - rightCol1
+    );
+
+    cursorY += 3.6;
+    const rightCol2 = cardX + 41.5;
+    drawLabelValueInline(
+      leftX,
+      cursorY,
+      'Slot & Masa:',
+      `Slot ${a.periodIndex + 1} (${compactTime})`,
+      38
+    );
+    drawLabelValueInline(
+      rightCol2,
+      cursorY,
+      'Kelas:',
+      classText,
+      cardX + cardWidth - padX - rightCol2
+    );
+
+    cursorY += 3.6;
+    const subjLines = drawLabelValueInline(
+      leftX,
+      cursorY,
+      'Mata Pelajaran:',
+      subjectText,
+      innerW,
+      2
+    );
+    if (subjLines > 1) cursorY += 2.3;
+
+    // Thin gray divider
+    cursorY += 2.0;
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(leftX, cursorY, cardX + cardWidth - padX, cursorY);
+
+    // Absent teacher line
+    cursorY += 3.1;
+    const absLines = drawLabelValueInline(
+      leftX,
+      cursorY,
+      'Guru Asal (Tidak Hadir):',
+      absentNameText,
+      innerW,
+      2
+    );
+    if (absLines > 1) cursorY += 2.3;
+
+    // Highlighted replacement teacher box
+    const boxX = leftX;
+    const boxY = cursorY + 1.5;
+    const boxW = innerW;
+    const boxH = 10.2;
+    doc.setFillColor(244, 247, 251);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(boxX, boxY, boxW, boxH, 1.4, 1.4, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(4.7);
+    doc.setTextColor(51, 65, 85);
+    doc.text('GURU PENGGANTI (RELIEF):', boxX + 2, boxY + 3.4);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.setTextColor(0, 0, 0);
+    const relLines = doc.splitTextToSize(reliefNameText, boxW - 4) as string[];
+    doc.text(relLines.slice(0, 2), boxX + 2, boxY + 7.2, {
+      lineHeightFactor: 1.1,
+    });
+
+    // Bottom thin divider & blank Catatan Aktiviti
+    const catatanDividerY = Math.min(cardY + cardHeight - 9.5, boxY + boxH + 1.8);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(leftX, catatanDividerY, cardX + cardWidth - padX, catatanDividerY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.3);
+    doc.setTextColor(30, 41, 59);
+    doc.text('Catatan Aktiviti:', leftX, catatanDividerY + 3.1);
   });
 
   doc.save(`e-Relief_${date}.pdf`);

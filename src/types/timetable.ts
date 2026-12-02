@@ -77,6 +77,19 @@ export interface DailySlotTemplate {
   >;
 }
 
+export type ReliefDistributionMode =
+  | 'split_one'
+  | 'balanced_lightest'
+  | 'keep_same_double';
+
+export interface ReliefStrategySettings {
+  distributionMode: ReliefDistributionMode;
+  maxDailyReliefPerTeacher: 1 | 2 | 3 | null;
+  avoidThreeConsecutivePeriods: boolean;
+  avoidOverSevenPeriodsPerDay: boolean;
+  reliefPolicyVersion?: number;
+}
+
 export interface SchoolSettings {
   schoolName: string;
   schoolLevel: SchoolLevel;
@@ -100,6 +113,8 @@ export interface SchoolSettings {
   schoolYear?: string;
   /** UI visual theme mode */
   themeMode?: ThemeMode;
+  /** Saved e-Relief distribution strategy and daily constraints */
+  reliefStrategy?: ReliefStrategySettings;
 }
 
 export interface Teacher {

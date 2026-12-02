@@ -8,6 +8,7 @@ import {
   AppState,
   DailyAttendanceRecord,
   ReliefAssignment,
+  ReliefStrategySettings,
   ScheduleTrack,
   SchoolClass,
   SchoolSettings,
@@ -1236,14 +1237,17 @@ export default function App() {
               reliefByDate={state.reliefByDate}
               onUpdateAttendance={handleUpdateAttendance}
               onSaveReliefForDate={handleSaveReliefForDate}
+              onUpdateReliefStrategy={(reliefStrategy: ReliefStrategySettings) =>
+                handleUpdateSettings({
+                  ...state.settings,
+                  reliefStrategy,
+                })
+              }
               onExportReliefPDF={(date, dayName, attendance, assignments) =>
-                exportReliefPDF({
+                setPdfPreviewRequest({
+                  mode: 'relief',
                   date,
                   dayName,
-                  settings: state.settings,
-                  teachers: state.teachers,
-                  classes: state.classes,
-                  subjects: state.subjects,
                   attendance,
                   assignments,
                 })
@@ -1294,6 +1298,17 @@ export default function App() {
               ctxWithOverrides,
               pdfPreviewRequest.teacherId
             );
+          } else if (pdfPreviewRequest.mode === 'relief') {
+            exportReliefPDF({
+              date: pdfPreviewRequest.date,
+              dayName: pdfPreviewRequest.dayName,
+              settings: state.settings,
+              teachers: state.teachers,
+              classes: state.classes,
+              subjects: state.subjects,
+              attendance: pdfPreviewRequest.attendance,
+              assignments: pdfPreviewRequest.assignments,
+            });
           } else {
             exportMasterTimetablePDF(ctxWithOverrides);
           }

@@ -34,11 +34,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     countText?: string;
   }[] = [
     {
-      id: 'tetapan',
-      label: 'Tetapan Sekolah',
-      subtitle: schoolLevel === 'rendah' ? 'Sekolah Rendah' : 'Sekolah Menengah',
-    },
-    {
       id: 'guru',
       label: 'Daftar Guru',
       subtitle: 'Senarai & had masa',
@@ -61,6 +56,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       label: 'Pemetaan Jadual',
       subtitle: 'Tagging & Co-Teaching',
       countText: String(counts.mappings),
+    },
+    {
+      id: 'tetapan',
+      label: 'Tetapan Sekolah',
+      subtitle: schoolLevel === 'rendah' ? 'Sekolah Rendah' : 'Sekolah Menengah',
     },
   ];
 
