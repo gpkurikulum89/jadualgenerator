@@ -10,6 +10,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
+  buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
   computeTrackPeriodTimes,
   getDayNames,
@@ -631,6 +632,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               const teacherSlots = timetable.filter((s) =>
                 s.teacherIds.includes(teacher.id)
               );
+              const kokoSlotKeys = buildKokurikulumSlotKeySet(timetable);
               const teacherColumns = buildTeacherDisplayColumns({
                 settings,
                 teacherSlots,
@@ -881,7 +883,34 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                   s.periodIndex === col.periodIndex &&
                                   col.matchesSlot(s)
                               );
-                              if (matching.length === 0) {
+                              const nonKokoMatching = matching.filter(
+                                (s) => s.slotKind !== 'kokurikulum'
+                              );
+                              const hasTaggedKoko = matching.some(
+                                (s) => s.slotKind === 'kokurikulum'
+                              );
+                              const hasKokoAtCell =
+                                col.subKind !== 'pk' &&
+                                (hasTaggedKoko ||
+                                  kokoSlotKeys.has(
+                                    `${dayIndex}_${col.periodIndex}`
+                                  ));
+
+                              if (nonKokoMatching.length === 0) {
+                                if (hasKokoAtCell) {
+                                  return (
+                                    <td
+                                      key={col.key}
+                                      className="border border-black bg-white p-1 relative align-middle"
+                                    >
+                                      <div className="h-full flex items-center justify-center">
+                                        <span className="font-bold text-xs sm:text-sm leading-tight">
+                                          Koko
+                                        </span>
+                                      </div>
+                                    </td>
+                                  );
+                                }
                                 return (
                                   <td
                                     key={col.key}
@@ -890,7 +919,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 );
                               }
 
-                              const slot = matching[0];
+                              const slot = nonKokoMatching[0];
                               const cls = classMap.get(slot.classId);
                               const primarySubj = slot.subjectId
                                 ? subjectMap.get(slot.subjectId)
@@ -926,14 +955,58 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                   slot.customLabel ||
                                   '';
                               const classLabel =
-                                matching.length > 1
-                                  ? matching
+                                nonKokoMatching.length > 1
+                                  ? nonKokoMatching
                                       .map(
                                         (m) =>
                                           classMap.get(m.classId)?.name ?? ''
                                       )
                                       .join('/')
                                   : cls?.name ?? '';
+
+                              if (hasKokoAtCell) {
+                                return (
+                                  <td
+                                    key={col.key}
+                                    className="border border-black bg-white p-0 relative align-middle h-[68px]"
+                                  >
+                                    <svg
+                                      viewBox="0 0 100 100"
+                                      preserveAspectRatio="none"
+                                      className="absolute inset-0 w-full h-full pointer-events-none"
+                                      aria-hidden="true"
+                                    >
+                                      <line
+                                        x1="0"
+                                        y1="100"
+                                        x2="100"
+                                        y2="0"
+                                        stroke="#000000"
+                                        strokeWidth="1.2"
+                                        vectorEffect="non-scaling-stroke"
+                                      />
+                                    </svg>
+                                    <div className="relative z-10 h-full flex flex-col justify-between p-1">
+                                      <div className="text-left max-w-[78%]">
+                                        <div className="font-extrabold text-[11px] uppercase leading-tight truncate">
+                                          {subjCode}
+                                        </div>
+                                        {classLabel &&
+                                          slot.slotKind !== 'perhimpunan' && (
+                                            <div className="text-[8.5px] font-bold uppercase leading-none truncate">
+                                              {classLabel}
+                                            </div>
+                                          )}
+                                      </div>
+                                      <div className="text-right max-w-[75%] self-end">
+                                        <div className="font-extrabold text-[11px] leading-tight">
+                                          Koko
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                );
+                              }
 
                               return (
                                 <td

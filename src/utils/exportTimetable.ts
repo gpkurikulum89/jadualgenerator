@@ -13,6 +13,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
+  buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
   computeTrackPeriodTimes,
   getDayNames,
@@ -136,6 +137,8 @@ interface TeacherCellMeta {
   partnerText?: string;
   slotKind?: string;
   isCoTeach?: boolean;
+  hasKokoSlash?: boolean;
+  isKokoOnly?: boolean;
 }
 
 function getHeaderFillForKind(
@@ -1021,6 +1024,7 @@ export function exportTeacherTimetablePDF(
   const kssrPeriods = computeTrackPeriodTimes(settings, 'KSSR_KSSM');
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
+  const kokoSlotKeys = buildKokurikulumSlotKeySet(timetable);
   const schoolYear =
     settings.schoolYear?.trim() || String(new Date().getFullYear());
   const schoolNameText = settings.schoolName.trim().toUpperCase();
@@ -1216,15 +1220,36 @@ export function exportTeacherTimetablePDF(
               s.periodIndex === col.periodIndex &&
               col.matchesSlot(s)
           );
-          if (matching.length === 0) {
-            rowMeta.push({
-              type: 'empty',
-              classText: '',
-              subjectText: '',
-            });
+          const nonKokoMatching = matching.filter(
+            (s) => s.slotKind !== 'kokurikulum'
+          );
+          const hasTaggedKoko = matching.some(
+            (s) => s.slotKind === 'kokurikulum'
+          );
+          const hasKokoAtCell =
+            col.subKind !== 'pk' &&
+            (hasTaggedKoko ||
+              kokoSlotKeys.has(`${dayIndex}_${col.periodIndex}`));
+
+          if (nonKokoMatching.length === 0) {
+            if (hasKokoAtCell) {
+              rowMeta.push({
+                type: 'slot',
+                classText: '',
+                subjectText: 'Koko',
+                slotKind: 'kokurikulum',
+                isKokoOnly: true,
+              });
+            } else {
+              rowMeta.push({
+                type: 'empty',
+                classText: '',
+                subjectText: '',
+              });
+            }
             row.push('');
           } else {
-            const slot = matching[0];
+            const slot = nonKokoMatching[0];
             const cls = classMap.get(slot.classId);
             const primarySubj = subjectMap.get(slot.subjectId);
             const mergedSubj = slot.mergedSubjectId
@@ -1255,14 +1280,15 @@ export function exportTeacherTimetablePDF(
             rowMeta.push({
               type: 'slot',
               classText:
-                matching.length > 1
-                  ? matching
+                nonKokoMatching.length > 1
+                  ? nonKokoMatching
                       .map((m) => classMap.get(m.classId)?.name ?? 'Kelas')
                       .join(' / ')
                   : cls?.name ?? 'Kelas',
               subjectText,
               slotKind: slot.slotKind,
               isCoTeach: false,
+              hasKokoSlash: hasKokoAtCell,
             });
             row.push('');
           }
@@ -1339,6 +1365,47 @@ export function exportTeacherTimetablePDF(
           doc.rect(x, y, w, h, 'S');
 
           if (meta.type !== 'slot') return;
+
+          if (meta.isKokoOnly) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.8);
+            doc.setTextColor(0, 0, 0);
+            doc.text('Koko', x + w / 2, y + h / 2 + 1, {
+              align: 'center',
+              maxWidth: w - 2,
+            });
+            return;
+          }
+
+          if (meta.hasKokoSlash) {
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.25);
+            doc.line(x, y + h, x + w, y);
+
+            // Top-left: Subject + Class
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.setTextColor(0, 0, 0);
+            doc.text(meta.subjectText.toUpperCase(), x + 1.3, y + 6.2, {
+              maxWidth: w * 0.74,
+            });
+            if (meta.classText && meta.slotKind !== 'perhimpunan') {
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(6);
+              doc.text(meta.classText.toUpperCase(), x + 1.3, y + 9.8, {
+                maxWidth: w * 0.68,
+              });
+            }
+
+            // Bottom-right: Koko
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.text('Koko', x + w - 1.3, y + h - 2.4, {
+              align: 'right',
+              maxWidth: w * 0.68,
+            });
+            return;
+          }
 
           // Subject code centered (Image 2 template)
           doc.setFont('helvetica', 'bold');
@@ -1547,6 +1614,7 @@ export function exportTimetableExcel(ctx: ExportContext): void {
     ['JADUAL WAKTU INDIVIDU GURU'],
     [],
   ];
+  const kokoSlotKeysForExcel = buildKokurikulumSlotKeySet(timetable);
   teachers.forEach((teacher) => {
     const tSlots = timetable.filter((s) => s.teacherIds.includes(teacher.id));
     const tCols = buildTeacherDisplayColumns({
@@ -1584,39 +1652,49 @@ export function exportTimetableExcel(ctx: ExportContext): void {
             s.periodIndex === col.periodIndex &&
             col.matchesSlot(s)
         );
-        row.push(
-          matching
-            .map((slot) => {
-              const cls = classMap.get(slot.classId);
-              const primarySubj = subjectMap.get(slot.subjectId);
-              const mergedSubj = slot.mergedSubjectId
-                ? subjectMap.get(slot.mergedSubjectId)
-                : undefined;
-              const isMergedSlot = Boolean(mergedSubj);
-              const isMergedRole = Boolean(
-                isMergedSlot && slot.mergedTeacherIds?.includes(teacher.id)
-              );
-              const isPrimaryRole = isMergedSlot
-                ? slot.primaryTeacherIds
-                  ? slot.primaryTeacherIds.includes(teacher.id)
-                  : !isMergedRole
-                : true;
-              const subjLabel = isMergedSlot
-                ? isPrimaryRole && isMergedRole
-                  ? `${primarySubj?.code || primarySubj?.name || 'SUB1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB2'}`
-                  : (isMergedRole ? mergedSubj : primarySubj)?.code ||
-                    (isMergedRole ? mergedSubj : primarySubj)?.name ||
-                    slot.customLabel ||
-                    ''
-                : primarySubj?.code ||
-                  primarySubj?.name ||
-                  (slot.slotKind === 'perhimpunan'
-                    ? 'PER'
-                    : slot.customLabel || '');
-              return `${cls?.name || ''} - ${subjLabel}`;
-            })
-            .join(' | ')
-        );
+        const nonKoko = matching.filter((s) => s.slotKind !== 'kokurikulum');
+        const hasKokoAtCell =
+          col.subKind !== 'pk' &&
+          (matching.some((s) => s.slotKind === 'kokurikulum') ||
+            kokoSlotKeysForExcel.has(`${dayIndex}_${col.periodIndex}`));
+
+        if (nonKoko.length === 0) {
+          row.push(hasKokoAtCell ? 'Koko' : '');
+          return;
+        }
+
+        const subjClassText = nonKoko
+          .map((slot) => {
+            const cls = classMap.get(slot.classId);
+            const primarySubj = subjectMap.get(slot.subjectId);
+            const mergedSubj = slot.mergedSubjectId
+              ? subjectMap.get(slot.mergedSubjectId)
+              : undefined;
+            const isMergedSlot = Boolean(mergedSubj);
+            const isMergedRole = Boolean(
+              isMergedSlot && slot.mergedTeacherIds?.includes(teacher.id)
+            );
+            const isPrimaryRole = isMergedSlot
+              ? slot.primaryTeacherIds
+                ? slot.primaryTeacherIds.includes(teacher.id)
+                : !isMergedRole
+              : true;
+            const subjLabel = isMergedSlot
+              ? isPrimaryRole && isMergedRole
+                ? `${primarySubj?.code || primarySubj?.name || 'SUB1'}/${mergedSubj?.code || mergedSubj?.name || 'SUB2'}`
+                : (isMergedRole ? mergedSubj : primarySubj)?.code ||
+                  (isMergedRole ? mergedSubj : primarySubj)?.name ||
+                  slot.customLabel ||
+                  ''
+              : primarySubj?.code ||
+                primarySubj?.name ||
+                (slot.slotKind === 'perhimpunan'
+                  ? 'PER'
+                  : slot.customLabel || '');
+            return `${cls?.name || ''} - ${subjLabel}`;
+          })
+          .join(' | ');
+        row.push(hasKokoAtCell ? `${subjClassText} / Koko` : subjClassText);
       });
       teacherRows.push(row);
     });

@@ -8,6 +8,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import {
+  buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
   getDayNames,
 } from '../utils/timeSlots';
@@ -58,6 +59,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const clashSlotIds = new Set(clashes.map((c) => c.slotId));
+  const kokoSlotKeys = buildKokurikulumSlotKeySet(timetable);
 
   const selectedTeacher =
     teachers.find((t) => t.id === selectedTeacherId) ?? null;
@@ -380,8 +382,23 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                               s.periodIndex === col.periodIndex &&
                               col.matchesSlot(s)
                           );
-                          const hasMultiClash = matchingSlots.length > 1;
-                          const slot = matchingSlots[0];
+                          const nonKokoSlots = matchingSlots.filter(
+                            (s) => s.slotKind !== 'kokurikulum'
+                          );
+                          const hasTaggedKoko = matchingSlots.some(
+                            (s) => s.slotKind === 'kokurikulum'
+                          );
+                          const hasKokoAtCell =
+                            col.subKind !== 'pk' &&
+                            (hasTaggedKoko ||
+                              kokoSlotKeys.has(`${dayIndex}_${col.periodIndex}`));
+                          const isKokoOnly =
+                            nonKokoSlots.length === 0 && hasKokoAtCell;
+                          const hasKokoSlash =
+                            nonKokoSlots.length > 0 && hasKokoAtCell;
+
+                          const hasMultiClash = nonKokoSlots.length > 1;
+                          const slot = nonKokoSlots[0];
                           const primarySubj = slot?.subjectId
                             ? subjectMap.get(slot.subjectId)
                             : undefined;
@@ -436,6 +453,8 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                               className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle ${
                                 isClash
                                   ? 'bg-red-50 dark:bg-red-950/60'
+                                  : isKokoOnly
+                                  ? 'bg-emerald-50/75 dark:bg-emerald-950/40'
                                   : isPk
                                   ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
                                   : isLit
@@ -445,7 +464,73 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   : ''
                               }`}
                             >
-                              {slot && cls ? (
+                              {hasKokoSlash && slot && cls ? (
+                                <div
+                                  className="relative h-14 rounded-md overflow-hidden border border-teal-300/90 dark:border-teal-700"
+                                  title={`${displaySubjText} (${cls.name}) / Kokurikulum (Koko)`}
+                                >
+                                  <svg
+                                    viewBox="0 0 100 100"
+                                    preserveAspectRatio="none"
+                                    className="absolute inset-0 w-full h-full pointer-events-none"
+                                    aria-hidden="true"
+                                  >
+                                    <polygon
+                                      points="0,0 100,0 0,100"
+                                      fill="#F0FDFA"
+                                    />
+                                    <polygon
+                                      points="100,0 100,100 0,100"
+                                      fill="#DCFCE7"
+                                    />
+                                    <line
+                                      x1="0"
+                                      y1="100"
+                                      x2="100"
+                                      y2="0"
+                                      stroke="#0D9488"
+                                      strokeWidth="2"
+                                      vectorEffect="non-scaling-stroke"
+                                    />
+                                  </svg>
+                                  {(slot.locked || isClash) && (
+                                    <div className="flex items-center gap-0.5 absolute top-0.5 right-0.5 z-20">
+                                      {slot.locked && (
+                                        <Lock className="w-2.5 h-2.5 text-amber-600" />
+                                      )}
+                                      {isClash && (
+                                        <AlertTriangle className="w-3 h-3 text-red-600" />
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="relative z-10 h-full flex flex-col justify-between px-1.5 py-1 leading-tight">
+                                    <div className="text-left max-w-[82%] text-slate-900">
+                                      <div className="flex items-center gap-0.5">
+                                        {subj && (
+                                          <CuteSubjectIcon
+                                            iconKey={subj.iconKey}
+                                            color={
+                                              isClash ? '#DC2626' : subj.color
+                                            }
+                                            size={10}
+                                          />
+                                        )}
+                                        <span className="font-extrabold text-xs leading-none truncate">
+                                          {displaySubjText}
+                                        </span>
+                                      </div>
+                                      <div className="text-[9px] font-bold text-slate-600 leading-none mt-0.5 truncate">
+                                        {cls.name}
+                                      </div>
+                                    </div>
+                                    <div className="text-right max-w-[75%] self-end text-emerald-950">
+                                      <span className="font-extrabold text-xs leading-none">
+                                        Koko
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ) : slot && cls ? (
                                 <div className="relative rounded-md px-1 py-1 text-center space-y-0.5">
                                   {(slot.locked || isClash) && (
                                     <div className="flex items-center gap-0.5 absolute top-0.5 right-0.5">
@@ -488,9 +573,18 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
 
                                   {hasMultiClash && (
                                     <div className="text-[9.5px] font-bold text-red-700 dark:text-red-300">
-                                      Bertembung {matchingSlots.length} kelas!
+                                      Bertembung {nonKokoSlots.length} kelas!
                                     </div>
                                   )}
+                                </div>
+                              ) : isKokoOnly ? (
+                                <div
+                                  className="h-9 flex items-center justify-center"
+                                  title="Kokurikulum"
+                                >
+                                  <span className="font-extrabold text-sm tracking-tight text-emerald-900 dark:text-emerald-200">
+                                    Koko
+                                  </span>
                                 </div>
                               ) : (
                                 <div className="h-9 flex items-center justify-center text-slate-300 dark:text-slate-600">

@@ -448,3 +448,15 @@ export function buildTeacherDisplayColumns(params: {
 
   return columns;
 }
+
+export function buildKokurikulumSlotKeySet(
+  timetable: TimetableSlot[]
+): Set<string> {
+  const keys = new Set<string>();
+  for (const s of timetable) {
+    if (s.slotKind === 'kokurikulum') {
+      keys.add(`${s.dayIndex}_${s.periodIndex}`);
+    }
+  }
+  return keys;
+}
