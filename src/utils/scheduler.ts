@@ -1741,8 +1741,7 @@ export function previewMoveClashes(params: {
   return allClashes.filter(
     (c) =>
       c.slotId === movingSlot.id ||
-      (targetSlot && c.slotId === targetSlot.id) ||
-      (c.dayIndex === targetDay && c.periodIndex === targetPeriod)
+      (targetSlot !== undefined && c.slotId === targetSlot.id)
   );
 }
 

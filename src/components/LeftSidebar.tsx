@@ -1,7 +1,7 @@
 import React from 'react';
 import { SidebarTabId, SchoolLevel, ThemeMode } from '../types/timetable';
-import { CutePanelIcon } from './CuteIcons';
-import { AlertTriangle, Moon, Sparkles, Sun } from 'lucide-react';
+import { CutePanelIcon, CuteSchoolMascotIcon } from './CuteIcons';
+import { AlertTriangle, Moon, Sparkles, Sun, X } from 'lucide-react';
 
 interface LeftSidebarProps {
   activeTab: SidebarTabId;
@@ -9,6 +9,8 @@ interface LeftSidebarProps {
   schoolLevel: SchoolLevel;
   themeMode: ThemeMode;
   onChangeTheme: (mode: ThemeMode) => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   counts: {
     teachers: number;
     classes: number;
@@ -25,6 +27,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   schoolLevel,
   themeMode,
   onChangeTheme,
+  mobileOpen = false,
+  onCloseMobile,
   counts,
 }) => {
   const setupItems: {
@@ -109,8 +113,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     },
   ];
 
-  return (
-    <aside className="no-print glass-shell-sidebar w-full lg:w-[272px] shrink-0 bg-white dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+  const handleSelect = (tab: SidebarTabId) => {
+    onSelectTab(tab);
+    onCloseMobile?.();
+  };
+
+  const sidebarContent = (
+    <>
       <div className="p-4 space-y-5">
         <div>
           <p className="px-2 pb-2 text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wide">
@@ -123,7 +132,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => handleSelect(item.id)}
                   className={`group w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isActive
                       ? 'bg-blue-50/90 dark:bg-blue-950/60 text-blue-950 dark:text-blue-100 border border-blue-200 dark:border-blue-800'
@@ -175,7 +184,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => handleSelect(item.id)}
                   className={`group w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isActive
                       ? 'bg-blue-50/90 dark:bg-blue-950/60 text-blue-950 dark:text-blue-100 border border-blue-200 dark:border-blue-800'
@@ -255,6 +264,52 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           })}
         </div>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex glass-shell-sidebar w-[272px] shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex-col justify-between">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile / Tablet Slide-Over Drawer */}
+      {mobileOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-[292px] max-w-[86vw] h-[100dvh] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <CuteSchoolMascotIcon className="w-7 h-7" />
+                <span className="font-display text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+                  JadualGenerator
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Tutup menu navigasi"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto flex flex-col justify-between">
+              {sidebarContent}
+            </div>
+          </aside>
+        </div>
+      )}
+    </>
   );
 };

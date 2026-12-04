@@ -723,7 +723,8 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
 
 export function exportClassTimetablePDF(
   ctx: ExportContext,
-  selectedClassId: string | 'ALL'
+  selectedClassId: string | 'ALL',
+  excludedPeriodsByClass?: Record<string, number[]>
 ): void {
   const { settings, teachers, classes, subjects, timetable } = ctx;
   const targetClasses =
@@ -743,7 +744,12 @@ export function exportClassTimetablePDF(
   targetClasses.forEach((cls, idx) => {
     if (idx > 0) doc.addPage();
     const track = getTrackForCurriculum(cls.defaultCurriculum);
-    const periods = computeTrackPeriodTimes(settings, track);
+    const allPeriods = computeTrackPeriodTimes(settings, track);
+    const excludedSet = new Set(excludedPeriodsByClass?.[cls.id] ?? []);
+    const filteredPeriods = allPeriods.filter(
+      (p) => !excludedSet.has(p.periodIndex)
+    );
+    const periods = filteredPeriods.length > 0 ? filteredPeriods : allPeriods;
     const firstColW = 24;
     const periodColStyles = buildCompactPeriodWidths(periods, firstColW, 277);
     const classTeacher = getClassTeacherDisplayName(cls, teachers);
@@ -1236,7 +1242,7 @@ export function exportTeacherTimetablePDF(
               rowMeta.push({
                 type: 'slot',
                 classText: '',
-                subjectText: 'Koko',
+                subjectText: 'KOKU',
                 slotKind: 'kokurikulum',
                 isKokoOnly: true,
               });
@@ -1370,7 +1376,7 @@ export function exportTeacherTimetablePDF(
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(8.8);
             doc.setTextColor(0, 0, 0);
-            doc.text('Koko', x + w / 2, y + h / 2 + 1, {
+            doc.text('KOKU', x + w / 2, y + h / 2 + 1, {
               align: 'center',
               maxWidth: w - 2,
             });
@@ -1397,10 +1403,10 @@ export function exportTeacherTimetablePDF(
               });
             }
 
-            // Bottom-right: Koko
+            // Bottom-right: KOKU
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(8.5);
-            doc.text('Koko', x + w - 1.3, y + h - 2.4, {
+            doc.text('KOKU', x + w - 1.3, y + h - 2.4, {
               align: 'right',
               maxWidth: w * 0.68,
             });
@@ -1659,7 +1665,7 @@ export function exportTimetableExcel(ctx: ExportContext): void {
             kokoSlotKeysForExcel.has(`${dayIndex}_${col.periodIndex}`));
 
         if (nonKoko.length === 0) {
-          row.push(hasKokoAtCell ? 'Koko' : '');
+          row.push(hasKokoAtCell ? 'KOKU' : '');
           return;
         }
 
@@ -1694,7 +1700,7 @@ export function exportTimetableExcel(ctx: ExportContext): void {
             return `${cls?.name || ''} - ${subjLabel}`;
           })
           .join(' | ');
-        row.push(hasKokoAtCell ? `${subjClassText} / Koko` : subjClassText);
+        row.push(hasKokoAtCell ? `${subjClassText} / KOKU` : subjClassText);
       });
       teacherRows.push(row);
     });

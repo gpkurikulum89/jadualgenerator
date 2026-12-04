@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClashInfo,
   SchoolClass,
@@ -21,16 +21,20 @@ import { SlotEditorModal } from './SlotEditorModal';
 import { ConfirmPromptConfig, ConfirmPromptModal } from './ConfirmPromptModal';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  CheckCircle2,
   FileSpreadsheet,
   FileText,
   GripVertical,
   Lock,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
   Trash2,
   Unlock,
   Users,
+  X,
 } from 'lucide-react';
 
 interface ClassTimetableViewProps {
@@ -46,7 +50,10 @@ interface ClassTimetableViewProps {
     targetDay: number,
     targetPeriod: number
   ) => void;
-  onSaveManualSlot: (slot: TimetableSlot) => void;
+  onSaveManualSlot: (
+    slot: TimetableSlot,
+    options?: { applyTeachersToAllSubjectSlots?: boolean }
+  ) => void;
   onClearManualSlot: (slotId: string) => void;
   onToggleLockSlot: (slotId: string) => void;
   onToggleLockClass: (classId: string) => void;
@@ -85,6 +92,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
     existingSlot: TimetableSlot | null;
   } | null>(null);
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
+  const [moveSlotId, setMoveSlotId] = useState<string | null>(null);
+  const [swapMode, setSwapMode] = useState<boolean>(false);
   const [hoverTarget, setHoverTarget] = useState<{
     dayIndex: number;
     periodIndex: number;
@@ -93,6 +102,26 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
   const [promptModal, setPromptModal] = useState<ConfirmPromptConfig | null>(
     null
   );
+  const lastTapRef = useRef<{ slotId: string; time: number } | null>(null);
+
+  const clearMoveState = () => {
+    setDraggedSlotId(null);
+    setMoveSlotId(null);
+    setSwapMode(false);
+    setHoverTarget(null);
+  };
+
+  useEffect(() => {
+    if (!moveSlotId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoveSlotId(null);
+        setSwapMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [moveSlotId]);
 
   useEffect(() => {
     if (
@@ -120,6 +149,56 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
   const draggedSlot = draggedSlotId
     ? classSlots.find((s) => s.id === draggedSlotId) ?? null
     : null;
+  const activeMoveSlotId = draggedSlotId ?? moveSlotId;
+  const activeMoveSlot = activeMoveSlotId
+    ? classSlots.find((s) => s.id === activeMoveSlotId) ?? null
+    : null;
+
+  const { suggestedEmptyKeys, conflictEmptyKeys } = useMemo(() => {
+    const suggested = new Set<string>();
+    const conflicted = new Set<string>();
+    if (!activeMoveSlot || !selectedClass || selectedClass.isScheduleLocked) {
+      return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
+    }
+    const occupied = new Set(
+      classSlots.map((s) => `${s.dayIndex}_${s.periodIndex}`)
+    );
+    days.forEach((_, dIdx) => {
+      const limit = getMaxSlotsForDay(settings, track, dIdx);
+      periods.forEach((p) => {
+        if (p.kind === 'rehat' || p.periodIndex >= limit) return;
+        const key = `${dIdx}_${p.periodIndex}`;
+        if (occupied.has(key)) return;
+        const predicted = previewMoveClashes({
+          timetable,
+          movingSlot: activeMoveSlot,
+          targetClassId: selectedClass.id,
+          targetDay: dIdx,
+          targetPeriod: p.periodIndex,
+          teachers,
+          classes,
+          settings,
+        });
+        if (predicted.length === 0) {
+          suggested.add(key);
+        } else {
+          conflicted.add(key);
+        }
+      });
+    });
+    return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
+  }, [
+    activeMoveSlot,
+    selectedClass,
+    classSlots,
+    days,
+    settings,
+    track,
+    periods,
+    timetable,
+    teachers,
+    classes,
+  ]);
 
   const hoverClashes: ClashInfo[] =
     draggedSlot &&
@@ -180,20 +259,22 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
     });
   };
 
-  const handleDropOnCell = (dayIndex: number, period: PeriodTimeInfo) => {
-    if (!draggedSlot || !selectedClass) return;
+  const executeMoveToCell = (
+    movingSlot: TimetableSlot,
+    dayIndex: number,
+    period: PeriodTimeInfo
+  ) => {
+    if (!selectedClass) return;
     if (selectedClass.isScheduleLocked) {
       setDropWarning(
         `Jadual kelas ${selectedClass.name} telah dikunci. Sila buka kunci kelas dahulu untuk mengubah slot.`
       );
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
     if (period.kind === 'rehat') {
       setDropWarning('Slot tidak boleh diletakkan ke dalam waktu REHAT.');
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
     const dayLimit = getMaxSlotsForDay(settings, track, dayIndex);
@@ -201,22 +282,20 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
       setDropWarning(
         'Slot ini melebihi had waktu hari pulang awal yang ditetapkan.'
       );
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
     if (
-      draggedSlot.dayIndex === dayIndex &&
-      draggedSlot.periodIndex === period.periodIndex
+      movingSlot.dayIndex === dayIndex &&
+      movingSlot.periodIndex === period.periodIndex
     ) {
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
 
     const predicted = previewMoveClashes({
       timetable,
-      movingSlot: draggedSlot,
+      movingSlot,
       targetClassId: selectedClass.id,
       targetDay: dayIndex,
       targetPeriod: period.periodIndex,
@@ -225,7 +304,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
       settings,
     });
 
-    onMoveOrSwapSlot(draggedSlot.id, dayIndex, period.periodIndex);
+    onMoveOrSwapSlot(movingSlot.id, dayIndex, period.periodIndex);
 
     if (predicted.length > 0) {
       setDropWarning(
@@ -238,8 +317,100 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
       setDropWarning(null);
     }
 
-    setDraggedSlotId(null);
-    setHoverTarget(null);
+    clearMoveState();
+  };
+
+  const openSlotEditor = (
+    dayIndex: number,
+    period: PeriodTimeInfo,
+    existingSlot: TimetableSlot | null
+  ) => {
+    lastTapRef.current = null;
+    clearMoveState();
+    setEditingCell((prev) => {
+      if (
+        prev &&
+        prev.dayIndex === dayIndex &&
+        prev.period.periodIndex === period.periodIndex &&
+        (prev.existingSlot?.id ?? null) === (existingSlot?.id ?? null)
+      ) {
+        return prev;
+      }
+      return {
+        dayIndex,
+        period,
+        existingSlot,
+      };
+    });
+  };
+
+  const handleCellClick = (
+    e: React.MouseEvent,
+    dayIndex: number,
+    period: PeriodTimeInfo,
+    slot: TimetableSlot | undefined,
+    isClassLocked: boolean
+  ) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+
+    if (isClassLocked) {
+      setDropWarning(
+        `Jadual kelas ${selectedClass?.name} dikunci. Klik "Buka Kunci" dahulu untuk menyunting slot.`
+      );
+      return;
+    }
+
+    if (slot) {
+      const now = Date.now();
+      const isDoubleTap =
+        e.detail >= 2 ||
+        (lastTapRef.current !== null &&
+          lastTapRef.current.slotId === slot.id &&
+          now - lastTapRef.current.time <= 550);
+      if (isDoubleTap) {
+        openSlotEditor(dayIndex, period, slot);
+        return;
+      }
+      lastTapRef.current = { slotId: slot.id, time: now };
+
+      if (moveSlotId && swapMode && moveSlotId !== slot.id) {
+        const moving = classSlots.find((s) => s.id === moveSlotId);
+        if (moving) {
+          lastTapRef.current = null;
+          executeMoveToCell(moving, dayIndex, period);
+          return;
+        }
+      }
+
+      if (moveSlotId === slot.id) {
+        setMoveSlotId(null);
+        setSwapMode(false);
+      } else {
+        setMoveSlotId(slot.id);
+        setSwapMode(false);
+        setDropWarning(null);
+      }
+      return;
+    }
+
+    // Empty cell
+    lastTapRef.current = null;
+    if (moveSlotId) {
+      const moving = classSlots.find((s) => s.id === moveSlotId);
+      if (moving) {
+        executeMoveToCell(moving, dayIndex, period);
+        return;
+      }
+      setMoveSlotId(null);
+      setSwapMode(false);
+    }
+    openSlotEditor(dayIndex, period, null);
+  };
+
+  const handleDropOnCell = (dayIndex: number, period: PeriodTimeInfo) => {
+    if (!draggedSlot) return;
+    executeMoveToCell(draggedSlot, dayIndex, period);
   };
 
   return (
@@ -252,7 +423,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
               Jadual Kelas
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Seret & lepas atau klik petak untuk sunting/kunci slot. Perubahan Pembentukan Karakter, Literasi & Numerasi turut dikemas kini ke Tetapan Sekolah & Jadual Guru.
+              1× klik slot subjek untuk lihat cadangan slot kosong (hijau), 2× klik untuk sunting & kunci slot, atau seret & lepas untuk pindah/tukar.
             </p>
           </div>
         </div>
@@ -328,8 +499,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
       ) : (
         <>
           <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0">
                 Pilih Kelas:
               </label>
               <select
@@ -337,10 +508,10 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                 onChange={(e) => {
                   setSelectedClassId(e.target.value);
                   setDropWarning(null);
-                  setDraggedSlotId(null);
-                  setHoverTarget(null);
+                  lastTapRef.current = null;
+                  clearMoveState();
                 }}
-                className="px-3.5 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="flex-1 sm:flex-initial min-w-0 max-w-full px-3.5 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -450,7 +621,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
           )}
 
           {hoverClashes.length > 0 && (
-            <div className="no-print bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+            <div className="no-print fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-2xl bg-amber-50 dark:bg-amber-950 border border-amber-400 dark:border-amber-600 rounded-xl px-4 py-2.5 shadow-xl flex items-center gap-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200 pointer-events-none">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
                 Perhatian jika dilepaskan di sini: {hoverClashes[0].message}
@@ -495,7 +666,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                   </div>
                 </div>
                 <span className="no-print text-xs text-slate-500 dark:text-slate-400">
-                  Seret & lepas kad untuk pindah/tukar masa · Klik petak untuk sunting/kunci
+                  1× klik: cadangan slot kosong (hijau) · 2× klik: sunting & kunci · Seret: pindah/tukar
                 </span>
               </div>
 
@@ -507,7 +678,11 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                         track === 'KP27' ? 'bg-indigo-700' : 'bg-blue-700'
                       }`}
                     >
-                      <th className="px-2.5 py-2 text-left font-bold border-r border-white/20 w-20 min-w-[80px]">
+                      <th
+                        className={`px-2.5 py-2 text-left font-bold border-r border-white/20 w-20 min-w-[80px] sticky left-0 z-10 ${
+                          track === 'KP27' ? 'bg-indigo-700' : 'bg-blue-700'
+                        }`}
+                      >
                         Hari / Slot
                       </th>
                       {periods.map((p) => {
@@ -573,7 +748,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                           key={dayName}
                           className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30"
                         >
-                          <td className="px-2.5 py-2 font-bold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/70 border-r border-slate-200 dark:border-slate-800">
+                          <td className="px-2.5 py-2 font-bold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-800 sticky left-0 z-10">
                             <div className="text-xs">{dayName}</div>
                           </td>
                           {periods.map((p) => {
@@ -665,6 +840,14 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                               hoverTarget.periodIndex === p.periodIndex;
                             const hasHoverClash =
                               isHovered && hoverClashes.length > 0;
+                            const cellKey = `${dayIndex}_${p.periodIndex}`;
+                            const isSuggestedEmpty =
+                              !slot && suggestedEmptyKeys.has(cellKey);
+                            const isConflictEmpty =
+                              !slot && conflictEmptyKeys.has(cellKey);
+                            const isActiveMovingCard = Boolean(
+                              slot && activeMoveSlot?.id === slot.id
+                            );
 
                             return (
                               <td
@@ -687,28 +870,43 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     handleDropOnCell(dayIndex, p);
                                   }
                                 }}
-                                onClick={() => {
+                                onClick={(e) =>
+                                  handleCellClick(
+                                    e,
+                                    dayIndex,
+                                    p,
+                                    slot,
+                                    isClassLocked
+                                  )
+                                }
+                                onDoubleClick={(e) => {
+                                  const target = e.target as HTMLElement | null;
+                                  if (target?.closest('button')) return;
                                   if (isClassLocked) {
                                     setDropWarning(
                                       `Jadual kelas ${selectedClass?.name} dikunci. Klik "Buka Kunci" dahulu untuk menyunting slot.`
                                     );
                                     return;
                                   }
-                                  setEditingCell({
-                                    dayIndex,
-                                    period: p,
-                                    existingSlot: slot ?? null,
-                                  });
+                                  openSlotEditor(dayIndex, p, slot ?? null);
                                 }}
-                                className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors ${
+                                className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors touch-manipulation ${
                                   isClassLocked
                                     ? 'cursor-default'
                                     : 'cursor-pointer'
                                 } ${
                                   hasHoverClash
                                     ? 'bg-red-100 dark:bg-red-950/60 ring-2 ring-inset ring-red-500'
+                                    : isActiveMovingCard && !swapMode
+                                    ? 'slot-selected-blue-cell'
+                                    : isHovered && isSuggestedEmpty
+                                    ? 'bg-emerald-300 dark:bg-emerald-800/90 ring-2 ring-inset ring-emerald-700'
                                     : isHovered
                                     ? 'bg-blue-100/70 dark:bg-blue-950/60 ring-2 ring-inset ring-blue-500'
+                                    : isSuggestedEmpty
+                                    ? 'slot-suggest-glow'
+                                    : isConflictEmpty
+                                    ? 'bg-rose-50/70 dark:bg-rose-950/35 ring-1 ring-inset ring-rose-300 dark:ring-rose-800'
                                     : isClash
                                     ? 'bg-red-50 dark:bg-red-950/60 hover:bg-red-100/70'
                                     : isPerhimpunan
@@ -723,8 +921,6 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     ? 'bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/60'
                                     : isMergedCard || isCoTeachCard
                                     ? 'bg-indigo-50/30 dark:bg-indigo-950/30 hover:bg-indigo-50/60'
-                                    : draggedSlot
-                                    ? 'bg-blue-50/25 dark:bg-blue-950/30 hover:bg-blue-50/50'
                                     : 'hover:bg-blue-50/40 dark:hover:bg-slate-800/50'
                                 }`}
                               >
@@ -734,17 +930,33 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     onDragStart={(e) => {
                                       if (isClassLocked) return;
                                       e.stopPropagation();
+                                      lastTapRef.current = null;
                                       setDraggedSlotId(slot.id);
+                                      setMoveSlotId(null);
+                                      setSwapMode(false);
                                       setDropWarning(null);
                                     }}
                                     onDragEnd={() => {
                                       setDraggedSlotId(null);
                                       setHoverTarget(null);
                                     }}
-                                    className={`group relative rounded-md px-1.5 py-1 select-none ${
+                                    title={
+                                      isClassLocked
+                                        ? 'Jadual kelas dikunci'
+                                        : '1× ketik: pilih (biru) & papar slot kosong sesuai (hijau) · 2× ketik: sunting & kunci · Seret: pindah/tukar'
+                                    }
+                                    className={`group relative rounded-md px-1.5 py-1 select-none touch-manipulation transition-all ${
                                       isClassLocked
                                         ? 'cursor-default'
                                         : 'cursor-grab active:cursor-grabbing'
+                                    } ${
+                                      isActiveMovingCard
+                                        ? swapMode
+                                          ? 'ring-2 ring-amber-500 dark:ring-amber-400 bg-amber-100 dark:bg-amber-950/70'
+                                          : 'slot-selected-blue border border-blue-600'
+                                        : moveSlotId && swapMode
+                                        ? 'hover:ring-2 hover:ring-amber-400'
+                                        : ''
                                     }`}
                                   >
                                     {!isClassLocked && (
@@ -752,7 +964,37 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                         {isClash && (
                                           <AlertTriangle className="w-3 h-3 text-red-600 dark:text-red-400" />
                                         )}
-                                        <GripVertical className="no-print w-2.5 h-2.5 opacity-0 group-hover:opacity-100 text-slate-300" />
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            lastTapRef.current = null;
+                                            if (moveSlotId === slot.id && swapMode) {
+                                              setMoveSlotId(null);
+                                              setSwapMode(false);
+                                            } else {
+                                              setMoveSlotId(slot.id);
+                                              setSwapMode(true);
+                                              setDropWarning(null);
+                                            }
+                                          }}
+                                          title={
+                                            moveSlotId === slot.id && swapMode
+                                              ? 'Batal tukar slot'
+                                              : 'Tukar dengan slot lain'
+                                          }
+                                          className={`no-print p-0.5 rounded transition-opacity ${
+                                            moveSlotId === slot.id && swapMode
+                                              ? 'bg-amber-600 text-white opacity-100'
+                                              : moveSlotId === slot.id
+                                              ? 'bg-emerald-600 text-white opacity-100'
+                                              : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950'
+                                          }`}
+                                          aria-label="Tukar slot"
+                                        >
+                                          <ArrowLeftRight className="w-2.5 h-2.5" />
+                                        </button>
+                                        <GripVertical className="no-print hidden sm:block w-2.5 h-2.5 opacity-0 group-hover:opacity-100 text-slate-300" />
                                         <button
                                           type="button"
                                           onClick={(e) => {
@@ -977,11 +1219,23 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     )}
                                   </div>
                                 ) : (
-                                  <div className="h-9 flex items-center justify-center text-[10px] text-slate-300 dark:text-slate-600 hover:text-blue-500">
-                                    {draggedSlot ? (
-                                      'Lepas'
+                                  <div className="h-9 flex items-center justify-center text-[10px]">
+                                    {isSuggestedEmpty ? (
+                                      <span className="font-bold text-emerald-800 dark:text-emerald-200 tracking-tight">
+                                        {isHovered
+                                          ? 'Lepas'
+                                          : moveSlotId
+                                          ? 'Pindah'
+                                          : 'Sesuai'}
+                                      </span>
+                                    ) : isConflictEmpty ? (
+                                      <span className="font-semibold text-[9px] text-rose-600 dark:text-rose-300">
+                                        Bertembung
+                                      </span>
+                                    ) : draggedSlot ? (
+                                      <span className="text-slate-400">Lepas</span>
                                     ) : (
-                                      <Plus className="w-3 h-3 no-print" />
+                                      <Plus className="w-3 h-3 text-slate-300 dark:text-slate-600 hover:text-blue-500 no-print" />
                                     )}
                                   </div>
                                 )}
@@ -999,6 +1253,86 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
         </>
       )}
 
+      {activeMoveSlot && !editingCell && (
+        <div className="no-print fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-3xl no-glass bg-white dark:bg-slate-900 border-2 border-emerald-500 dark:border-emerald-500 rounded-xl px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-xs text-slate-800 dark:text-slate-100">
+          <div className="flex items-center gap-2 font-semibold min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="leading-snug">
+              <strong className="text-blue-700 dark:text-blue-300">
+                {(() => {
+                  const s = activeMoveSlot.subjectId
+                    ? subjectMap.get(activeMoveSlot.subjectId)
+                    : undefined;
+                  const lbl =
+                    s?.code ||
+                    s?.name ||
+                    activeMoveSlot.customLabel ||
+                    'Slot';
+                  return `${lbl} (${days[activeMoveSlot.dayIndex]} Slot ${activeMoveSlot.periodIndex + 1})`;
+                })()}
+              </strong>
+              {' · '}
+              <strong className="font-mono-tabular text-emerald-700 dark:text-emerald-300">
+                {suggestedEmptyKeys.size} slot kosong sesuai
+              </strong>
+              {moveSlotId && (
+                <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  {swapMode
+                    ? ' — ketik slot lain untuk tukar masa'
+                    : ' — ketik petak hijau untuk pindah · 2× ketik untuk sunting'}
+                </span>
+              )}
+            </span>
+          </div>
+          {moveSlotId && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSwapMode((prev) => !prev)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold border rounded-md transition-colors ${
+                  swapMode
+                    ? 'bg-amber-600 text-white border-amber-700 hover:bg-amber-700'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
+                }`}
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                {swapMode ? 'Tukar Aktif' : 'Tukar Slot'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetPeriod = periods.find(
+                    (pr) => pr.periodIndex === activeMoveSlot.periodIndex
+                  );
+                  if (targetPeriod) {
+                    openSlotEditor(
+                      activeMoveSlot.dayIndex,
+                      targetPeriod,
+                      activeMoveSlot
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-blue-600 text-white border border-blue-700 rounded-md hover:bg-blue-700"
+              >
+                <Pencil className="w-3 h-3" />
+                Sunting
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lastTapRef.current = null;
+                  clearMoveState();
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <X className="w-3 h-3" />
+                Batal
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {selectedClass && editingCell && (
         <SlotEditorModal
           cls={selectedClass}
@@ -1011,6 +1345,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
           subjects={subjects}
           teachers={teachers}
           mappings={mappings}
+          classTimetableSlots={classSlots}
           onSaveSlot={onSaveManualSlot}
           onClearSlot={onClearManualSlot}
           onClose={() => setEditingCell(null)}

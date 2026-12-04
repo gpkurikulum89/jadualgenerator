@@ -142,14 +142,14 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
       ) : (
         <>
           <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0">
                 Pilih Guru:
               </label>
               <select
                 value={selectedTeacherId}
                 onChange={(e) => setSelectedTeacherId(e.target.value)}
-                className="px-3.5 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="flex-1 sm:flex-initial min-w-0 max-w-full px-3.5 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 {teachers.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -210,7 +210,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                         <tr className="bg-teal-700 text-white">
                           <th
                             rowSpan={2}
-                            className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px] align-middle"
+                            className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px] align-middle sticky left-0 bg-teal-700 z-10"
                           >
                             Hari / Slot
                           </th>
@@ -327,7 +327,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                       </>
                     ) : (
                       <tr className="bg-teal-700 text-white">
-                        <th className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px]">
+                        <th className="px-2.5 py-2 text-left font-bold border-r border-teal-600 w-20 min-w-[80px] sticky left-0 bg-teal-700 z-10">
                           Hari / Slot
                         </th>
                         {teacherColumns.map((col) => (
@@ -361,7 +361,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {days.map((dayName, dayIndex) => (
                       <tr key={dayName} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                        <td className="px-2.5 py-2 font-bold text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/70 border-r border-slate-200 dark:border-slate-800">
+                        <td className="px-2.5 py-2 font-bold text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-800 sticky left-0 z-10">
                           {dayName}
                         </td>
                         {teacherColumns.map((col) => {
@@ -467,7 +467,7 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                               {hasKokoSlash && slot && cls ? (
                                 <div
                                   className="relative h-14 rounded-md overflow-hidden border border-teal-300/90 dark:border-teal-700"
-                                  title={`${displaySubjText} (${cls.name}) / Kokurikulum (Koko)`}
+                                  title={`${displaySubjText} (${cls.name}) / Kokurikulum (KOKU)`}
                                 >
                                   <svg
                                     viewBox="0 0 100 100"
@@ -524,8 +524,8 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                       </div>
                                     </div>
                                     <div className="text-right max-w-[75%] self-end text-emerald-950">
-                                      <span className="font-extrabold text-xs leading-none">
-                                        Koko
+                                      <span className="font-extrabold text-xs leading-none uppercase">
+                                        KOKU
                                       </span>
                                     </div>
                                   </div>
@@ -582,8 +582,8 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   className="h-9 flex items-center justify-center"
                                   title="Kokurikulum"
                                 >
-                                  <span className="font-extrabold text-sm tracking-tight text-emerald-900 dark:text-emerald-200">
-                                    Koko
+                                  <span className="font-extrabold text-sm tracking-tight uppercase text-emerald-900 dark:text-emerald-200">
+                                    KOKU
                                   </span>
                                 </div>
                               ) : (

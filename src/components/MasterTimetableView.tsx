@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClashInfo,
   GenerationReport,
@@ -24,10 +24,13 @@ import { SlotEditorModal } from './SlotEditorModal';
 import { ConfirmPromptConfig, ConfirmPromptModal } from './ConfirmPromptModal';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  CheckCircle2,
   FileSpreadsheet,
   FileText,
   GripVertical,
   Lock,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
@@ -35,6 +38,7 @@ import {
   Trash2,
   Unlock,
   Users,
+  X,
 } from 'lucide-react';
 
 interface MasterTimetableViewProps {
@@ -51,7 +55,10 @@ interface MasterTimetableViewProps {
     targetDay: number,
     targetPeriod: number
   ) => void;
-  onSaveManualSlot: (slot: TimetableSlot) => void;
+  onSaveManualSlot: (
+    slot: TimetableSlot,
+    options?: { applyTeachersToAllSubjectSlots?: boolean }
+  ) => void;
   onClearManualSlot: (slotId: string) => void;
   onToggleLockSlot: (slotId: string) => void;
   onToggleLockClass: (classId: string) => void;
@@ -91,8 +98,10 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   const [selectedDay, setSelectedDay] = useState<number>(0);
   const [trackFilter, setTrackFilter] = useState<'ALL' | ScheduleTrack>('ALL');
 
-  // Drag-and-drop state
+  // Drag-and-drop & tap-to-move state
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
+  const [moveSlotId, setMoveSlotId] = useState<string | null>(null);
+  const [swapMode, setSwapMode] = useState<boolean>(false);
   const [hoverTarget, setHoverTarget] = useState<{
     classId: string;
     dayIndex: number;
@@ -102,10 +111,31 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   const [promptModal, setPromptModal] = useState<ConfirmPromptConfig | null>(
     null
   );
+  const lastTapRef = useRef<{ slotId: string; time: number } | null>(null);
+
+  const clearMoveState = () => {
+    setDraggedSlotId(null);
+    setMoveSlotId(null);
+    setSwapMode(false);
+    setHoverTarget(null);
+  };
+
+  useEffect(() => {
+    if (!moveSlotId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoveSlotId(null);
+        setSwapMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [moveSlotId]);
 
   // Slot lock/edit modal state
   const [editingCell, setEditingCell] = useState<{
     cls: SchoolClass;
+    dayIndex: number;
     period: PeriodTimeInfo;
     existingSlot: TimetableSlot | null;
   } | null>(null);
@@ -126,6 +156,60 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   const draggedSlot = draggedSlotId
     ? timetable.find((s) => s.id === draggedSlotId) ?? null
     : null;
+  const activeMoveSlotId = draggedSlotId ?? moveSlotId;
+  const activeMoveSlot = activeMoveSlotId
+    ? timetable.find((s) => s.id === activeMoveSlotId) ?? null
+    : null;
+
+  const { suggestedEmptyKeys, conflictEmptyKeys } = useMemo(() => {
+    const suggested = new Set<string>();
+    const conflicted = new Set<string>();
+    if (!activeMoveSlot) {
+      return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
+    }
+    const cls = classes.find((c) => c.id === activeMoveSlot.classId);
+    if (!cls || cls.isScheduleLocked) {
+      return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
+    }
+    const clsTrack = getTrackForCurriculum(cls.defaultCurriculum);
+    const trackPeriods = clsTrack === 'KP27' ? kp27Periods : kssrPeriods;
+    const limit = getMaxSlotsForDay(settings, clsTrack, selectedDay);
+    const occupied = new Set(
+      timetable
+        .filter((s) => s.classId === cls.id && s.dayIndex === selectedDay)
+        .map((s) => s.periodIndex)
+    );
+    trackPeriods.forEach((p) => {
+      if (p.kind === 'rehat' || p.periodIndex >= limit) return;
+      if (occupied.has(p.periodIndex)) return;
+      const key = `${cls.id}_${selectedDay}_${p.periodIndex}`;
+      const predicted = previewMoveClashes({
+        timetable,
+        movingSlot: activeMoveSlot,
+        targetClassId: cls.id,
+        targetDay: selectedDay,
+        targetPeriod: p.periodIndex,
+        teachers,
+        classes,
+        settings,
+      });
+      if (predicted.length === 0) {
+        suggested.add(key);
+      } else {
+        conflicted.add(key);
+      }
+    });
+    return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
+  }, [
+    activeMoveSlot,
+    classes,
+    kp27Periods,
+    kssrPeriods,
+    settings,
+    selectedDay,
+    timetable,
+    teachers,
+  ]);
 
   const hoverClashes: ClashInfo[] =
     draggedSlot &&
@@ -202,16 +286,15 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
     });
   };
 
-  const handleDropOnCell = (
+  const executeMoveToCell = (
+    movingSlot: TimetableSlot,
     classId: string,
     dayIndex: number,
     period: PeriodTimeInfo
   ) => {
-    if (!draggedSlot) return;
     if (period.kind === 'rehat') {
       setDropWarning('Slot tidak boleh diletakkan ke dalam waktu REHAT.');
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
     const targetCls = classes.find((c) => c.id === classId);
@@ -219,8 +302,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       setDropWarning(
         `Jadual kelas ${targetCls.name} telah dikunci. Sila buka kunci kelas terlebih dahulu.`
       );
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
     const targetTrack = getTrackForCurriculum(
@@ -231,31 +313,28 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       setDropWarning(
         'Slot ini melebihi had waktu hari pulang awal yang ditetapkan.'
       );
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
-    if (draggedSlot.classId !== classId) {
+    if (movingSlot.classId !== classId) {
       setDropWarning(
         'Slot hanya boleh digerakkan atau ditukar dalam baris kelas yang sama.'
       );
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
 
     if (
-      draggedSlot.dayIndex === dayIndex &&
-      draggedSlot.periodIndex === period.periodIndex
+      movingSlot.dayIndex === dayIndex &&
+      movingSlot.periodIndex === period.periodIndex
     ) {
-      setDraggedSlotId(null);
-      setHoverTarget(null);
+      clearMoveState();
       return;
     }
 
     const predicted = previewMoveClashes({
       timetable,
-      movingSlot: draggedSlot,
+      movingSlot,
       targetClassId: classId,
       targetDay: dayIndex,
       targetPeriod: period.periodIndex,
@@ -264,7 +343,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       settings,
     });
 
-    onMoveOrSwapSlot(draggedSlot.id, dayIndex, period.periodIndex);
+    onMoveOrSwapSlot(movingSlot.id, dayIndex, period.periodIndex);
 
     if (predicted.length > 0) {
       setDropWarning(
@@ -277,8 +356,102 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       setDropWarning(null);
     }
 
-    setDraggedSlotId(null);
-    setHoverTarget(null);
+    clearMoveState();
+  };
+
+  const openSlotEditor = (
+    cls: SchoolClass,
+    dayIndex: number,
+    period: PeriodTimeInfo,
+    existingSlot: TimetableSlot | null
+  ) => {
+    lastTapRef.current = null;
+    clearMoveState();
+    setEditingCell((prev) => {
+      if (
+        prev &&
+        prev.cls.id === cls.id &&
+        prev.dayIndex === dayIndex &&
+        prev.period.periodIndex === period.periodIndex &&
+        (prev.existingSlot?.id ?? null) === (existingSlot?.id ?? null)
+      ) {
+        return prev;
+      }
+      return {
+        cls,
+        dayIndex,
+        period,
+        existingSlot,
+      };
+    });
+  };
+
+  const handleCellClick = (
+    e: React.MouseEvent,
+    cls: SchoolClass,
+    period: PeriodTimeInfo,
+    slot: TimetableSlot | undefined,
+    isClassLocked: boolean
+  ) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+
+    if (isClassLocked) {
+      setDropWarning(
+        `Jadual kelas ${cls.name} dikunci. Klik ikon kunci kelas untuk menyunting slot.`
+      );
+      return;
+    }
+
+    if (slot) {
+      const now = Date.now();
+      const isDoubleTap =
+        e.detail >= 2 ||
+        (lastTapRef.current !== null &&
+          lastTapRef.current.slotId === slot.id &&
+          now - lastTapRef.current.time <= 550);
+      if (isDoubleTap) {
+        openSlotEditor(cls, selectedDay, period, slot);
+        return;
+      }
+      lastTapRef.current = { slotId: slot.id, time: now };
+
+      if (
+        moveSlotId &&
+        swapMode &&
+        activeMoveSlot &&
+        activeMoveSlot.classId === cls.id &&
+        moveSlotId !== slot.id
+      ) {
+        lastTapRef.current = null;
+        executeMoveToCell(activeMoveSlot, cls.id, selectedDay, period);
+        return;
+      }
+
+      if (moveSlotId === slot.id) {
+        setMoveSlotId(null);
+        setSwapMode(false);
+      } else {
+        setMoveSlotId(slot.id);
+        setSwapMode(false);
+        setDropWarning(null);
+      }
+      return;
+    }
+
+    lastTapRef.current = null;
+    if (moveSlotId && activeMoveSlot && activeMoveSlot.classId === cls.id) {
+      executeMoveToCell(activeMoveSlot, cls.id, selectedDay, period);
+    }
+  };
+
+  const handleDropOnCell = (
+    classId: string,
+    dayIndex: number,
+    period: PeriodTimeInfo
+  ) => {
+    if (!draggedSlot) return;
+    executeMoveToCell(draggedSlot, classId, dayIndex, period);
   };
 
   const renderTrackTable = (
@@ -480,14 +653,26 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                           s.periodIndex === p.periodIndex
                       );
                       const isClash = slot ? clashSlotIds.has(slot.id) : false;
-                      const isSameRowAsDragged =
-                        draggedSlot && draggedSlot.classId === cls.id;
+                      const isSameRowAsDragged = Boolean(
+                        draggedSlot && draggedSlot.classId === cls.id
+                      );
+                      const isSameRowAsActive = Boolean(
+                        activeMoveSlot && activeMoveSlot.classId === cls.id
+                      );
                       const isHovered =
                         hoverTarget &&
                         hoverTarget.classId === cls.id &&
                         hoverTarget.dayIndex === selectedDay &&
                         hoverTarget.periodIndex === p.periodIndex;
                       const hasHoverClash = isHovered && hoverClashes.length > 0;
+                      const cellKey = `${cls.id}_${selectedDay}_${p.periodIndex}`;
+                      const isSuggestedEmpty =
+                        !slot && suggestedEmptyKeys.has(cellKey);
+                      const isConflictEmpty =
+                        !slot && conflictEmptyKeys.has(cellKey);
+                      const isActiveMovingCard = Boolean(
+                        slot && activeMoveSlot?.id === slot.id
+                      );
 
                       const subj = slot?.subjectId
                         ? subjectMap.get(slot.subjectId)
@@ -554,13 +739,35 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                             e.preventDefault();
                             handleDropOnCell(cls.id, selectedDay, p);
                           }}
-                          className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors ${
+                          onClick={(e) =>
+                            handleCellClick(e, cls, p, slot, isClassLocked)
+                          }
+                          onDoubleClick={(e) => {
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest('button')) return;
+                            if (isClassLocked) {
+                              setDropWarning(
+                                `Jadual kelas ${cls.name} dikunci. Klik ikon kunci kelas untuk menyunting slot.`
+                              );
+                              return;
+                            }
+                            openSlotEditor(cls, selectedDay, p, slot ?? null);
+                          }}
+                          className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors touch-manipulation ${
                             hasHoverClash
                               ? 'bg-red-100 dark:bg-red-950/60 ring-2 ring-inset ring-red-500'
+                              : isActiveMovingCard && !swapMode
+                              ? 'slot-selected-blue-cell'
+                              : isHovered && isSuggestedEmpty
+                              ? 'bg-emerald-300 dark:bg-emerald-800/90 ring-2 ring-inset ring-emerald-700'
                               : isHovered
                               ? 'bg-blue-100/70 dark:bg-blue-950/60 ring-2 ring-inset ring-blue-500'
-                              : isSameRowAsDragged
-                              ? 'bg-blue-50/30 dark:bg-blue-950/30'
+                              : isSuggestedEmpty
+                              ? 'slot-suggest-glow'
+                              : isConflictEmpty
+                              ? 'bg-rose-50/70 dark:bg-rose-950/35 ring-1 ring-inset ring-rose-300 dark:ring-rose-800'
+                              : isSameRowAsActive
+                              ? 'bg-blue-50/20 dark:bg-blue-950/20'
                               : ''
                           }`}
                         >
@@ -569,19 +776,31 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                               draggable={!isClassLocked}
                               onDragStart={() => {
                                 if (isClassLocked) return;
+                                lastTapRef.current = null;
                                 setDraggedSlotId(slot.id);
+                                setMoveSlotId(null);
+                                setSwapMode(false);
                                 setDropWarning(null);
                               }}
                               onDragEnd={() => {
                                 setDraggedSlotId(null);
                                 setHoverTarget(null);
                               }}
-                              className={`group relative rounded-md border px-1.5 py-1 select-none ${
+                              title={
+                                isClassLocked
+                                  ? 'Jadual kelas dikunci'
+                                  : '1× ketik: pilih (biru) & papar slot kosong sesuai (hijau) · 2× ketik: sunting & kunci · Seret: pindah/tukar'
+                              }
+                              className={`group relative rounded-md border px-1.5 py-1 select-none touch-manipulation transition-all ${
                                 isClassLocked
                                   ? 'cursor-default'
                                   : 'cursor-grab active:cursor-grabbing'
                               } ${
-                                isClash
+                                isActiveMovingCard
+                                  ? swapMode
+                                    ? 'ring-2 ring-amber-500 dark:ring-amber-400 border-amber-500 bg-amber-100 dark:bg-amber-950/70'
+                                    : 'slot-selected-blue border-blue-600 text-slate-900 dark:text-white'
+                                  : isClash
                                   ? 'bg-red-50 dark:bg-red-950/70 border-red-400 text-red-950 dark:text-red-100 ring-1 ring-red-400'
                                   : isPerhimpunan
                                   ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-950 dark:text-teal-100'
@@ -596,6 +815,13 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                   : isMergedCard || isCoTeachCard
                                   ? 'bg-white dark:bg-slate-800 border-indigo-300 dark:border-indigo-700 text-slate-900 dark:text-slate-100'
                                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-blue-400'
+                              } ${
+                                !isActiveMovingCard &&
+                                moveSlotId &&
+                                swapMode &&
+                                isSameRowAsActive
+                                  ? 'hover:ring-2 hover:ring-amber-400'
+                                  : ''
                               }`}
                             >
                               {!isClassLocked && (
@@ -603,6 +829,36 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                   {isClash && (
                                     <AlertTriangle className="w-3 h-3 text-red-600 dark:text-red-400" />
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      lastTapRef.current = null;
+                                      if (moveSlotId === slot.id && swapMode) {
+                                        setMoveSlotId(null);
+                                        setSwapMode(false);
+                                      } else {
+                                        setMoveSlotId(slot.id);
+                                        setSwapMode(true);
+                                        setDropWarning(null);
+                                      }
+                                    }}
+                                    title={
+                                      moveSlotId === slot.id && swapMode
+                                        ? 'Batal tukar slot'
+                                        : 'Tukar dengan slot lain dalam kelas ini'
+                                    }
+                                    className={`p-0.5 rounded transition-opacity ${
+                                      moveSlotId === slot.id && swapMode
+                                        ? 'bg-amber-600 text-white opacity-100'
+                                        : moveSlotId === slot.id
+                                        ? 'bg-emerald-600 text-white opacity-100'
+                                        : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950'
+                                    }`}
+                                    aria-label="Tukar slot"
+                                  >
+                                    <ArrowLeftRight className="w-2.5 h-2.5" />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -626,14 +882,10 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setEditingCell({
-                                        cls,
-                                        period: p,
-                                        existingSlot: slot,
-                                      });
+                                      openSlotEditor(cls, selectedDay, p, slot);
                                     }}
-                                    title="Sunting subjek / guru / kunci"
-                                    className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-300 hover:text-blue-600 rounded"
+                                    title="Sunting subjek / guru / kunci (atau 2× klik slot)"
+                                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 text-slate-300 hover:text-blue-600 rounded"
                                   >
                                     <GripVertical className="w-2.5 h-2.5" />
                                   </button>
@@ -820,17 +1072,48 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                           ) : (
                             <button
                               type="button"
-                              onClick={() =>
-                                setEditingCell({
-                                  cls,
-                                  period: p,
-                                  existingSlot: null,
-                                })
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                lastTapRef.current = null;
+                                if (
+                                  moveSlotId &&
+                                  activeMoveSlot &&
+                                  activeMoveSlot.classId === cls.id
+                                ) {
+                                  executeMoveToCell(
+                                    activeMoveSlot,
+                                    cls.id,
+                                    selectedDay,
+                                    p
+                                  );
+                                  return;
+                                }
+                                openSlotEditor(cls, selectedDay, p, null);
+                              }}
+                              className={`w-full h-9 rounded-md border border-dashed flex items-center justify-center text-[10px] transition-colors ${
+                                isSuggestedEmpty
+                                  ? 'border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold'
+                                  : isConflictEmpty
+                                  ? 'border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300 font-semibold text-[9px]'
+                                  : 'border-transparent hover:border-blue-300 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-slate-300 hover:text-blue-600'
+                              }`}
+                              title={
+                                isSuggestedEmpty
+                                  ? 'Slot kosong cadangan (tiada pertembungan guru)'
+                                  : isConflictEmpty
+                                  ? 'Guru bertembung pada slot ini'
+                                  : 'Klik untuk kunci subjek atau perhimpunan pada slot ini'
                               }
-                              className="w-full h-9 rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 flex items-center justify-center text-[10px] text-slate-300 hover:text-blue-600 transition-colors"
-                              title="Klik untuk kunci subjek atau perhimpunan pada slot ini"
                             >
-                              {isSameRowAsDragged ? (
+                              {isSuggestedEmpty ? (
+                                isHovered
+                                  ? 'Lepas'
+                                  : moveSlotId
+                                  ? 'Pindah'
+                                  : 'Sesuai'
+                              ) : isConflictEmpty ? (
+                                'Bertembung'
+                              ) : isSameRowAsDragged ? (
                                 'Lepas'
                               ) : (
                                 <Plus className="w-3 h-3 opacity-60 no-print" />
@@ -878,7 +1161,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                 : 'Jadual Induk (Aliran KSSM)'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Seret & lepas slot atau klik ikon kunci untuk mengunci kelas atau slot tertentu.
+              1× klik slot subjek untuk papar cadangan slot kosong (hijau), 2× klik untuk sunting & kunci slot, atau seret & lepas untuk pindah/tukar.
             </p>
           </div>
         </div>
@@ -975,9 +1258,9 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
         </div>
       )}
 
-      {/* Drag Hover Live Clash Preview */}
+      {/* Drag Hover Live Clash Preview (fixed to avoid table layout shift) */}
       {hoverClashes.length > 0 && (
-        <div className="no-print bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+        <div className="no-print fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-2xl bg-amber-50 dark:bg-amber-950 border border-amber-400 dark:border-amber-600 rounded-xl px-4 py-2.5 shadow-xl flex items-center gap-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200 pointer-events-none">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
             Perhatian jika dilepaskan di sini: {hoverClashes[0].message}
@@ -1092,7 +1375,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
               })}
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto max-w-full">
               {trackFilterButtons.map((t) => (
                 <button
                   key={t.id}
@@ -1151,12 +1434,101 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
         </>
       )}
 
+      {/* Floating Bottom Dock for Selected Slot (no vertical layout shift) */}
+      {activeMoveSlot && !editingCell && (
+        <div className="no-print fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-3xl no-glass bg-white dark:bg-slate-900 border-2 border-emerald-500 dark:border-emerald-500 rounded-xl px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-xs text-slate-800 dark:text-slate-100">
+          <div className="flex items-center gap-2 font-semibold min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="leading-snug">
+              <strong className="text-blue-700 dark:text-blue-300">
+                {(() => {
+                  const s = activeMoveSlot.subjectId
+                    ? subjectMap.get(activeMoveSlot.subjectId)
+                    : undefined;
+                  const c = classes.find((x) => x.id === activeMoveSlot.classId);
+                  const lbl =
+                    s?.code || s?.name || activeMoveSlot.customLabel || 'Slot';
+                  return `${c?.name ?? ''} · ${lbl} (${days[activeMoveSlot.dayIndex]} Slot ${activeMoveSlot.periodIndex + 1})`;
+                })()}
+              </strong>
+              {' · '}
+              <strong className="font-mono-tabular text-emerald-700 dark:text-emerald-300">
+                {suggestedEmptyKeys.size} slot kosong sesuai ({days[selectedDay]})
+              </strong>
+              {moveSlotId && (
+                <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  {swapMode
+                    ? ' — ketik slot lain kelas sama untuk tukar'
+                    : ' — ketik petak hijau untuk pindah (boleh tukar tab hari) · 2× ketik untuk sunting'}
+                </span>
+              )}
+            </span>
+          </div>
+          {moveSlotId && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSwapMode((prev) => !prev)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold border rounded-md transition-colors ${
+                  swapMode
+                    ? 'bg-amber-600 text-white border-amber-700 hover:bg-amber-700'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
+                }`}
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                {swapMode ? 'Tukar Aktif' : 'Tukar Slot'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetCls = classes.find(
+                    (c) => c.id === activeMoveSlot.classId
+                  );
+                  if (!targetCls) return;
+                  const targetTrack = getTrackForCurriculum(
+                    targetCls.defaultCurriculum
+                  );
+                  const trackList =
+                    targetTrack === 'KP27' ? kp27Periods : kssrPeriods;
+                  const targetPeriod = trackList.find(
+                    (pr) => pr.periodIndex === activeMoveSlot.periodIndex
+                  );
+                  if (targetPeriod) {
+                    openSlotEditor(
+                      targetCls,
+                      activeMoveSlot.dayIndex,
+                      targetPeriod,
+                      activeMoveSlot
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-blue-600 text-white border border-blue-700 rounded-md hover:bg-blue-700"
+              >
+                <Pencil className="w-3 h-3" />
+                Sunting
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lastTapRef.current = null;
+                  clearMoveState();
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <X className="w-3 h-3" />
+                Batal
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Slot Editor / Lock Modal */}
       {editingCell && (
         <SlotEditorModal
           cls={editingCell.cls}
-          dayName={days[selectedDay]}
-          dayIndex={selectedDay}
+          dayName={days[editingCell.dayIndex]}
+          dayIndex={editingCell.dayIndex}
           periodIndex={editingCell.period.periodIndex}
           periodNumber={editingCell.period.periodNumber}
           timeLabel={editingCell.period.label}
@@ -1164,6 +1536,9 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
           subjects={subjects}
           teachers={teachers}
           mappings={mappings}
+          classTimetableSlots={timetable.filter(
+            (s) => s.classId === editingCell.cls.id
+          )}
           onSaveSlot={onSaveManualSlot}
           onClearSlot={onClearManualSlot}
           onClose={() => setEditingCell(null)}

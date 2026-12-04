@@ -21,7 +21,11 @@ interface SlotEditorModalProps {
   subjects: Subject[];
   teachers: Teacher[];
   mappings: SubjectMapping[];
-  onSaveSlot: (slot: TimetableSlot) => void;
+  classTimetableSlots?: TimetableSlot[];
+  onSaveSlot: (
+    slot: TimetableSlot,
+    options?: { applyTeachersToAllSubjectSlots?: boolean }
+  ) => void;
   onClearSlot: (slotId: string) => void;
   onClose: () => void;
 }
@@ -37,6 +41,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   subjects,
   teachers,
   mappings,
+  classTimetableSlots = [],
   onSaveSlot,
   onClearSlot,
   onClose,
@@ -81,8 +86,57 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   const [customLabel, setCustomLabel] = useState<string>(
     existingSlot?.customLabel ?? ''
   );
+  const [applyTeachersToAll, setApplyTeachersToAll] = useState<boolean>(false);
 
   const mergedSubjectOptions = validSubjects.filter((s) => s.id !== subjectId);
+
+  const otherSameSubjectCount =
+    slotKind === 'pdp' && subjectId
+      ? classTimetableSlots.filter(
+          (s) =>
+            s.id !== existingSlot?.id &&
+            (s.slotKind ?? 'pdp') === 'pdp' &&
+            s.subjectId === subjectId &&
+            (isMergedSubject
+              ? (s.mergedSubjectId ?? '') === mergedSubjectId
+              : !s.mergedSubjectId)
+        ).length
+      : 0;
+
+  const hasMatchingMapping =
+    Boolean(subjectId) &&
+    mappings.some(
+      (m) =>
+        m.classId === cls.id &&
+        (m.subjectId === subjectId || m.mergedSubjectId === subjectId)
+    );
+
+  const initialPrimaryKey = (
+    existingSlot?.primaryTeacherIds ??
+    (existingSlot?.mergedSubjectId
+      ? existingSlot.teacherIds.filter(
+          (id) => !existingSlot.mergedTeacherIds?.includes(id)
+        )
+      : existingSlot?.teacherIds ?? [])
+  )
+    .filter(Boolean)
+    .join(',');
+  const currentPrimaryKey = Array.from(
+    new Set([teacher1, teacher2].filter(Boolean))
+  ).join(',');
+  const initialMergedKey = (existingSlot?.mergedTeacherIds ?? [])
+    .filter(Boolean)
+    .join(',');
+  const currentMergedKey = isMergedSubject
+    ? Array.from(new Set([mergedTeacher1, mergedTeacher2].filter(Boolean))).join(
+        ','
+      )
+    : '';
+  const teacherTaggingChanged =
+    Boolean(existingSlot) &&
+    existingSlot?.subjectId === subjectId &&
+    (initialPrimaryKey !== currentPrimaryKey ||
+      initialMergedKey !== currentMergedKey);
 
   // When subject changes in PdP mode, auto-suggest teacher(s) from Pemetaan if empty
   const handleSubjectChange = (nextSubjId: string) => {
@@ -158,42 +212,51 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
         )
       : undefined;
 
-    onSaveSlot({
-      id: baseId,
-      classId: cls.id,
-      dayIndex,
-      periodIndex,
-      mappingId: map?.id ?? existingSlot?.mappingId ?? '',
-      subjectId: chosenSubjectId,
-      teacherIds: uniqueTIds,
-      primaryTeacherIds: activeMergedSubjectId ? primaryIds : undefined,
-      mergedSubjectId: activeMergedSubjectId,
-      mergedTeacherIds: activeMergedSubjectId ? mergedIds : undefined,
-      curriculum: map?.curriculum ?? cls.defaultCurriculum,
-      isCoTeaching: uniqueTIds.length >= 2,
-      locked,
-      slotKind,
-      customLabel:
-        slotKind === 'pembentukan_karakter'
-          ? customLabel.trim() || 'Pembentukan Karakter'
-          : slotKind === 'kokurikulum'
-          ? customLabel.trim() || 'Kokurikulum'
-          : slotKind === 'literasi'
-          ? customLabel.trim() || 'Literasi'
-          : slotKind === 'numerasi'
-          ? customLabel.trim() || 'Numerasi'
-          : undefined,
-    });
+    onSaveSlot(
+      {
+        id: baseId,
+        classId: cls.id,
+        dayIndex,
+        periodIndex,
+        mappingId: map?.id ?? existingSlot?.mappingId ?? '',
+        subjectId: chosenSubjectId,
+        teacherIds: uniqueTIds,
+        primaryTeacherIds: activeMergedSubjectId ? primaryIds : undefined,
+        mergedSubjectId: activeMergedSubjectId,
+        mergedTeacherIds: activeMergedSubjectId ? mergedIds : undefined,
+        curriculum: map?.curriculum ?? cls.defaultCurriculum,
+        isCoTeaching: uniqueTIds.length >= 2,
+        locked,
+        slotKind,
+        customLabel:
+          slotKind === 'pembentukan_karakter'
+            ? customLabel.trim() || 'Pembentukan Karakter'
+            : slotKind === 'kokurikulum'
+            ? customLabel.trim() || 'Kokurikulum'
+            : slotKind === 'literasi'
+            ? customLabel.trim() || 'Literasi'
+            : slotKind === 'numerasi'
+            ? customLabel.trim() || 'Numerasi'
+            : undefined,
+      },
+      {
+        applyTeachersToAllSubjectSlots:
+          slotKind === 'pdp' &&
+          otherSameSubjectCount > 0 &&
+          teacherTaggingChanged &&
+          applyTeachersToAll,
+      }
+    );
     onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="glass-card bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+      <div className="no-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -507,6 +570,31 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 </div>
               )}
 
+              {slotKind === 'pdp' && hasMatchingMapping && (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/35 p-3 space-y-2 text-xs text-blue-900 dark:text-blue-200">
+                  <p className="leading-relaxed">
+                    Perubahan tagging guru bagi subjek ini akan{' '}
+                    <strong>diselaraskan secara automatik</strong> ke bahagian{' '}
+                    <strong>Pemetaan Jadual</strong>.
+                  </p>
+                  {teacherTaggingChanged && otherSameSubjectCount > 0 && (
+                    <label className="flex items-start gap-2 pt-1.5 border-t border-blue-200/80 dark:border-blue-800/70 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={applyTeachersToAll}
+                        onChange={(e) => setApplyTeachersToAll(e.target.checked)}
+                        className="mt-0.5 rounded border-blue-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <span>
+                        Terapkan guru ini ke semua{' '}
+                        {otherSameSubjectCount + 1} slot subjek ini dalam kelas{' '}
+                        {cls.name}
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+
               <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
                 <input
                   type="checkbox"
@@ -550,7 +638,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           )}
         </div>
 
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shrink-0">
           {existingSlot ? (
             <button
               type="button"
@@ -558,7 +646,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onClearSlot(existingSlot.id);
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg whitespace-nowrap"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Kosongkan Slot
@@ -567,11 +655,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             <span />
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
             >
               Batal
             </button>
@@ -582,7 +670,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 (!subjectId || (isMergedSubject && !mergedSubjectId))
               }
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-slate-300"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-slate-300 whitespace-nowrap"
             >
               <Check className="w-3.5 h-3.5" />
               Simpan Perubahan

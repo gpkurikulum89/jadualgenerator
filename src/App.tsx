@@ -17,6 +17,7 @@ import {
   Subject,
   SubjectMapping,
   Teacher,
+  TeacherAssignment,
   ThemeMode,
   TimetableSlot,
 } from './types/timetable';
@@ -54,7 +55,14 @@ import {
   PdfPreviewModal,
   PdfPreviewRequest,
 } from './components/PdfPreviewModal';
-import { Sparkles, CheckCircle2, AlertCircle, Lock, X } from 'lucide-react';
+import {
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  Menu,
+  X,
+} from 'lucide-react';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random()
@@ -147,9 +155,109 @@ function mergeSlotTeachersIntoSettingList(
   return existing;
 }
 
+function buildSyncedTeacherAssignments(
+  slotTeacherLists: string[][],
+  existingAssignments: TeacherAssignment[],
+  existingMode: 'co_teaching' | 'agihan' | undefined
+): {
+  assignments: TeacherAssignment[];
+  multiTeacherMode: 'co_teaching' | 'agihan';
+} {
+  const existingTotal =
+    existingAssignments.length === 0
+      ? 0
+      : existingMode === 'co_teaching'
+      ? Math.max(...existingAssignments.map((a) => a.periodsPerWeek), 0)
+      : existingAssignments.reduce((sum, a) => sum + a.periodsPerWeek, 0);
+
+  const counts = new Map<string, number>();
+  const orderedIds: string[] = [];
+  let hasCoTeachSlot = false;
+
+  for (const list of slotTeacherLists) {
+    const uniq = Array.from(new Set(list.filter(Boolean)));
+    if (uniq.length >= 2) hasCoTeachSlot = true;
+    for (const tid of uniq) {
+      if (!counts.has(tid)) orderedIds.push(tid);
+      counts.set(tid, (counts.get(tid) ?? 0) + 1);
+    }
+  }
+
+  if (orderedIds.length === 0) {
+    return {
+      assignments: [],
+      multiTeacherMode: existingMode ?? 'co_teaching',
+    };
+  }
+
+  const totalSlots = slotTeacherLists.length;
+
+  if (orderedIds.length === 1) {
+    const tid = orderedIds[0];
+    return {
+      assignments: [
+        {
+          teacherId: tid,
+          periodsPerWeek: Math.max(existingTotal, counts.get(tid) ?? 1),
+        },
+      ],
+      multiTeacherMode: existingMode ?? 'co_teaching',
+    };
+  }
+
+  if (hasCoTeachSlot) {
+    const allTeachEverySlot = orderedIds.every(
+      (tid) => counts.get(tid) === totalSlots
+    );
+    const sharedTotal = Math.max(existingTotal, totalSlots);
+    return {
+      assignments: orderedIds.map((tid) => ({
+        teacherId: tid,
+        periodsPerWeek: allTeachEverySlot
+          ? sharedTotal
+          : counts.get(tid) ?? 1,
+      })),
+      multiTeacherMode: 'co_teaching',
+    };
+  }
+
+  // Split across different slots (agihan)
+  const assignments = orderedIds.map((tid) => ({
+    teacherId: tid,
+    periodsPerWeek: counts.get(tid) ?? 1,
+  }));
+  const sumAssigned = assignments.reduce((s, a) => s + a.periodsPerWeek, 0);
+  if (existingTotal > sumAssigned && assignments.length > 0) {
+    assignments[0] = {
+      ...assignments[0],
+      periodsPerWeek:
+        assignments[0].periodsPerWeek + (existingTotal - sumAssigned),
+    };
+  }
+  return {
+    assignments,
+    multiTeacherMode: 'agihan',
+  };
+}
+
+function assignmentsEqual(
+  a?: TeacherAssignment[],
+  b?: TeacherAssignment[]
+): boolean {
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  return listA.every(
+    (item, idx) =>
+      item.teacherId === listB[idx].teacherId &&
+      item.periodsPerWeek === listB[idx].periodsPerWeek
+  );
+}
+
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadStateFromStorage());
   const [activeTab, setActiveTab] = useState<SidebarTabId>('tetapan');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timetableHistory, setTimetableHistory] = useState<TimetableSlot[][]>(
     []
   );
@@ -173,6 +281,15 @@ export default function App() {
     root.classList.toggle('dark', themeMode === 'dark');
     root.classList.toggle('theme-glass', themeMode === 'glass');
   }, [themeMode]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const clashes = useMemo(
     () =>
@@ -688,12 +805,55 @@ export default function App() {
   };
 
   // Manual slot lock / edit / Perhimpunan in Jadual Induk or Jadual Kelas
-  // (auto-syncs to TeacherTimetableView & syncs PK/Literasi/Numerasi teachers back to Tetapan Sekolah)
-  const handleSaveManualSlot = (slot: TimetableSlot) => {
+  // (auto-syncs to TeacherTimetableView, Pemetaan Jadual teacher tagging, & Tetapan Sekolah PK/Lit/Num teachers)
+  const handleSaveManualSlot = (
+    slot: TimetableSlot,
+    options?: { applyTeachersToAllSubjectSlots?: boolean }
+  ) => {
     const targetCls = state.classes.find((c) => c.id === slot.classId);
     if (targetCls?.isScheduleLocked) return;
 
     setTimetableHistory((hist) => [...hist.slice(-19), state.timetable]);
+
+    const prevSlotSnap = state.timetable.find(
+      (s) =>
+        s.id === slot.id ||
+        (s.classId === slot.classId &&
+          s.dayIndex === slot.dayIndex &&
+          s.periodIndex === slot.periodIndex)
+    );
+    const snapOldPrimary = prevSlotSnap
+      ? prevSlotSnap.primaryTeacherIds ??
+        (prevSlotSnap.mergedSubjectId
+          ? prevSlotSnap.teacherIds.filter(
+              (id) => !prevSlotSnap.mergedTeacherIds?.includes(id)
+            )
+          : prevSlotSnap.teacherIds)
+      : [];
+    const snapNewPrimary =
+      slot.primaryTeacherIds ??
+      (slot.mergedSubjectId
+        ? slot.teacherIds.filter(
+            (id) => !slot.mergedTeacherIds?.includes(id)
+          )
+        : slot.teacherIds);
+    const snapTaggingChanged =
+      (slot.slotKind ?? 'pdp') === 'pdp' &&
+      Boolean(slot.subjectId) &&
+      state.mappings.some(
+        (m) =>
+          m.classId === slot.classId &&
+          (m.subjectId === slot.subjectId ||
+            (m.isMergedSubject && m.mergedSubjectId === slot.subjectId))
+      ) &&
+      (!prevSlotSnap ||
+        prevSlotSnap.subjectId !== slot.subjectId ||
+        (prevSlotSnap.mergedSubjectId ?? '') !== (slot.mergedSubjectId ?? '') ||
+        !arraysEqual(snapOldPrimary, snapNewPrimary) ||
+        !arraysEqual(
+          prevSlotSnap.mergedTeacherIds ?? [],
+          slot.mergedTeacherIds ?? []
+        ));
 
     setState((prev) => {
       const cls = prev.classes.find((c) => c.id === slot.classId);
@@ -708,7 +868,7 @@ export default function App() {
       );
       const oldTeacherIds = oldSlot?.teacherIds ?? [];
 
-      const withoutTargetCell = prev.timetable.filter(
+      let withoutTargetCell = prev.timetable.filter(
         (s) =>
           !(
             s.id === slot.id ||
@@ -717,6 +877,39 @@ export default function App() {
               s.periodIndex === slot.periodIndex)
           )
       );
+
+      // Optionally apply the updated teacher tagging to all slots of the same subject in this class
+      if (
+        options?.applyTeachersToAllSubjectSlots &&
+        (slot.slotKind ?? 'pdp') === 'pdp' &&
+        slot.subjectId
+      ) {
+        withoutTargetCell = withoutTargetCell.map((s) => {
+          if (
+            s.classId === slot.classId &&
+            (s.slotKind ?? 'pdp') === 'pdp' &&
+            s.subjectId === slot.subjectId &&
+            (slot.mergedSubjectId
+              ? s.mergedSubjectId === slot.mergedSubjectId
+              : !s.mergedSubjectId)
+          ) {
+            return {
+              ...s,
+              teacherIds: [...slot.teacherIds],
+              primaryTeacherIds: slot.primaryTeacherIds
+                ? [...slot.primaryTeacherIds]
+                : undefined,
+              mergedTeacherIds: slot.mergedTeacherIds
+                ? [...slot.mergedTeacherIds]
+                : undefined,
+              isCoTeaching: slot.teacherIds.length >= 2,
+            };
+          }
+          return s;
+        });
+      }
+
+      const nextTimetable = [...withoutTargetCell, slot];
 
       let nextSettings = prev.settings;
       const slotKind = slot.slotKind;
@@ -787,12 +980,203 @@ export default function App() {
         }
       }
 
+      // Auto-sync PdP teacher tagging changes back to Pemetaan Jadual (state.mappings)
+      let nextMappings = prev.mappings;
+      const isPdpSlot = (slot.slotKind ?? 'pdp') === 'pdp';
+      if (isPdpSlot && slot.subjectId) {
+        const oldPrimaryIds = oldSlot
+          ? oldSlot.primaryTeacherIds ??
+            (oldSlot.mergedSubjectId
+              ? oldSlot.teacherIds.filter(
+                  (id) => !oldSlot.mergedTeacherIds?.includes(id)
+                )
+              : oldSlot.teacherIds)
+          : [];
+        const newPrimaryIds =
+          slot.primaryTeacherIds ??
+          (slot.mergedSubjectId
+            ? slot.teacherIds.filter(
+                (id) => !slot.mergedTeacherIds?.includes(id)
+              )
+            : slot.teacherIds);
+        const oldMergedIds = oldSlot?.mergedTeacherIds ?? [];
+        const newMergedIds = slot.mergedTeacherIds ?? [];
+
+        const taggingChanged =
+          !oldSlot ||
+          oldSlot.subjectId !== slot.subjectId ||
+          (oldSlot.mergedSubjectId ?? '') !== (slot.mergedSubjectId ?? '') ||
+          !arraysEqual(oldPrimaryIds, newPrimaryIds) ||
+          !arraysEqual(oldMergedIds, newMergedIds);
+
+        if (taggingChanged) {
+          const primaryMapping =
+            prev.mappings.find(
+              (m) =>
+                m.classId === slot.classId && m.subjectId === slot.subjectId
+            ) ??
+            prev.mappings.find(
+              (m) =>
+                slot.mappingId &&
+                m.id === slot.mappingId &&
+                m.classId === slot.classId &&
+                m.subjectId === slot.subjectId
+            );
+
+          if (primaryMapping) {
+            const classSubjectSlots = nextTimetable.filter(
+              (s) =>
+                s.classId === slot.classId &&
+                (s.slotKind ?? 'pdp') === 'pdp' &&
+                (s.subjectId === primaryMapping.subjectId ||
+                  s.mergedSubjectId === primaryMapping.subjectId)
+            );
+            const primaryRoleLists = classSubjectSlots.map((s) => {
+              if (s.subjectId === primaryMapping.subjectId) {
+                return (
+                  s.primaryTeacherIds ??
+                  (s.mergedSubjectId
+                    ? s.teacherIds.filter(
+                        (id) => !s.mergedTeacherIds?.includes(id)
+                      )
+                    : s.teacherIds)
+                );
+              }
+              return s.mergedTeacherIds ?? [];
+            });
+
+            const syncedPrimary = buildSyncedTeacherAssignments(
+              primaryRoleLists,
+              primaryMapping.teacherAssignments,
+              primaryMapping.multiTeacherMode
+            );
+
+            let updatedMapping: SubjectMapping = {
+              ...primaryMapping,
+              teacherAssignments: syncedPrimary.assignments,
+              multiTeacherMode: syncedPrimary.multiTeacherMode,
+            };
+
+            const activeMergedSubjId =
+              slot.mergedSubjectId ||
+              (primaryMapping.isMergedSubject
+                ? primaryMapping.mergedSubjectId
+                : undefined);
+
+            if (activeMergedSubjId) {
+              const mergedRoleSlots = nextTimetable.filter(
+                (s) =>
+                  s.classId === slot.classId &&
+                  (s.slotKind ?? 'pdp') === 'pdp' &&
+                  (s.mergedSubjectId === activeMergedSubjId ||
+                    s.subjectId === activeMergedSubjId)
+              );
+              const mergedRoleLists = mergedRoleSlots.map((s) =>
+                s.mergedSubjectId === activeMergedSubjId
+                  ? s.mergedTeacherIds ?? []
+                  : s.primaryTeacherIds ?? s.teacherIds
+              );
+              const syncedMerged = buildSyncedTeacherAssignments(
+                mergedRoleLists,
+                primaryMapping.mergedTeacherAssignments ?? [],
+                primaryMapping.multiTeacherMode
+              );
+              updatedMapping = {
+                ...updatedMapping,
+                isMergedSubject: true,
+                mergedSubjectId: activeMergedSubjId,
+                mergedTeacherAssignments: syncedMerged.assignments,
+              };
+            }
+
+            const didChange =
+              !assignmentsEqual(
+                primaryMapping.teacherAssignments,
+                updatedMapping.teacherAssignments
+              ) ||
+              primaryMapping.multiTeacherMode !==
+                updatedMapping.multiTeacherMode ||
+              primaryMapping.isMergedSubject !==
+                updatedMapping.isMergedSubject ||
+              primaryMapping.mergedSubjectId !==
+                updatedMapping.mergedSubjectId ||
+              !assignmentsEqual(
+                primaryMapping.mergedTeacherAssignments,
+                updatedMapping.mergedTeacherAssignments
+              );
+
+            if (didChange) {
+              nextMappings = syncMappingsMergeRelations(
+                prev.mappings.map((m) =>
+                  m.id === updatedMapping.id ? updatedMapping : m
+                ),
+                updatedMapping.id
+              );
+            }
+          } else {
+            // Fallback: subject only exists as the merged partner on another mapping
+            const reverseMergedMapping = prev.mappings.find(
+              (m) =>
+                m.classId === slot.classId &&
+                m.isMergedSubject &&
+                m.mergedSubjectId === slot.subjectId
+            );
+            if (reverseMergedMapping) {
+              const roleSlots = nextTimetable.filter(
+                (s) =>
+                  s.classId === slot.classId &&
+                  (s.slotKind ?? 'pdp') === 'pdp' &&
+                  (s.subjectId === slot.subjectId ||
+                    s.mergedSubjectId === slot.subjectId)
+              );
+              const roleLists = roleSlots.map((s) =>
+                s.subjectId === slot.subjectId
+                  ? s.primaryTeacherIds ?? s.teacherIds
+                  : s.mergedTeacherIds ?? []
+              );
+              const synced = buildSyncedTeacherAssignments(
+                roleLists,
+                reverseMergedMapping.mergedTeacherAssignments ?? [],
+                reverseMergedMapping.multiTeacherMode
+              );
+              if (
+                !assignmentsEqual(
+                  reverseMergedMapping.mergedTeacherAssignments,
+                  synced.assignments
+                )
+              ) {
+                const updatedReverse: SubjectMapping = {
+                  ...reverseMergedMapping,
+                  mergedTeacherAssignments: synced.assignments,
+                };
+                nextMappings = syncMappingsMergeRelations(
+                  prev.mappings.map((m) =>
+                    m.id === updatedReverse.id ? updatedReverse : m
+                  ),
+                  updatedReverse.id
+                );
+              }
+            }
+          }
+        }
+      }
+
       return {
         ...prev,
         settings: nextSettings,
-        timetable: [...withoutTargetCell, slot],
+        mappings: nextMappings,
+        timetable: nextTimetable,
       };
     });
+
+    if (snapTaggingChanged) {
+      setBannerNotice({
+        type: 'success',
+        text: options?.applyTeachersToAllSubjectSlots
+          ? 'Tagging guru dikemas kini untuk semua slot subjek ini dan diselaraskan ke Pemetaan Jadual.'
+          : 'Tagging guru berjaya diselaraskan secara automatik ke Pemetaan Jadual.',
+      });
+    }
   };
 
   const handleClearManualSlot = (slotId: string) => {
@@ -992,7 +1376,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors duration-300 ${
+      className={`min-h-screen flex flex-col overflow-x-clip transition-colors duration-300 ${
         themeMode === 'glass'
           ? 'bg-transparent text-slate-900'
           : themeMode === 'dark'
@@ -1001,20 +1385,34 @@ export default function App() {
       }`}
     >
       {/* Top Bar Contract: 3 zones (Wordmark | Concise Nav Links | 1 Primary CTA) */}
-      <header className="no-print sticky top-0 z-30 glass-shell-header bg-white dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between gap-8">
-        <button
-          type="button"
-          onClick={() => setActiveTab('tetapan')}
-          className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
-        >
-          <CuteSchoolMascotIcon className="w-8 h-8" />
-          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
-            JadualGenerator
-          </span>
-        </button>
+      <header className="no-print sticky top-0 z-30 glass-shell-header bg-white dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-6">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="lg:hidden w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            aria-label="Buka menu navigasi"
+            aria-expanded={mobileMenuOpen}
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('tetapan');
+              setMobileMenuOpen(false);
+            }}
+            className="group flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+          >
+            <CuteSchoolMascotIcon className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+            <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+              JadualGenerator
+            </span>
+          </button>
+        </div>
 
         <nav
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
+          className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           aria-label="Navigasi utama"
         >
           {(
@@ -1045,16 +1443,17 @@ export default function App() {
           <button
             type="button"
             onClick={handleGenerateTimetable}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
-            <Sparkles className="w-4 h-4" />
-            Jana Jadual Automatik
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Jana Jadual Automatik</span>
+            <span className="sm:hidden">Jana Jadual</span>
           </button>
         </div>
       </header>
 
       {/* Main Workspace */}
-      <div className="flex-1 flex flex-col lg:flex-row">
+      <div className="flex-1 flex flex-col lg:flex-row min-w-0">
         <LeftSidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -1063,6 +1462,8 @@ export default function App() {
           onChangeTheme={(mode) =>
             handleUpdateSettings({ ...state.settings, themeMode: mode })
           }
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
           counts={{
             teachers: state.teachers.length,
             classes: state.classes.length,
@@ -1073,7 +1474,7 @@ export default function App() {
           }}
         />
 
-        <main className="flex-1 min-w-0 p-5 sm:p-6 lg:p-8 max-w-[1440px]">
+        <main className="flex-1 min-w-0 w-full p-3 sm:p-6 lg:p-8 max-w-[1440px]">
           {bannerNotice && (
             <div
               className={`no-print mb-5 px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-sm ${
@@ -1278,7 +1679,7 @@ export default function App() {
         timetable={state.timetable}
         onUpdateSettings={handleUpdateSettings}
         onUpdateClass={handleUpdateClass}
-        onDownloadPDF={(effectiveDate, schoolYear) => {
+        onDownloadPDF={(effectiveDate, schoolYear, options) => {
           if (!pdfPreviewRequest) return;
           const ctxWithOverrides = {
             ...exportCtx,
@@ -1291,7 +1692,8 @@ export default function App() {
           if (pdfPreviewRequest.mode === 'class') {
             exportClassTimetablePDF(
               ctxWithOverrides,
-              pdfPreviewRequest.classId
+              pdfPreviewRequest.classId,
+              options?.excludedPeriodsByClass
             );
           } else if (pdfPreviewRequest.mode === 'teacher') {
             exportTeacherTimetablePDF(
@@ -1323,7 +1725,7 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="confirm-generate-title"
         >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+          <div className="no-glass w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
             <div className="px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800 flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
