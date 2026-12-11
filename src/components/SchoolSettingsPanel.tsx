@@ -7,6 +7,8 @@ import {
   SchoolLevel,
   SchoolSettings,
   SlotKind,
+  SpecialRecessGroup,
+  SpecialRecessSettings,
   Subject,
   SubjectMapping,
   Teacher,
@@ -16,6 +18,7 @@ import {
   buildDefaultKp27Slots,
   buildDefaultKssrKssmSlots,
   computeTrackPeriodTimes,
+  formatMinutesToHHMM,
   getDayNames,
   getDefaultKokurikulumDayIndex,
   getMaxSlotsForDay,
@@ -125,12 +128,21 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
     | 'kokurikulum'
     | 'literasi'
     | 'numerasi'
+    | 'lain_lain'
   >('perhimpunan');
   const [lockSubjectId, setLockSubjectId] = useState<string>('');
   const [lockTeacherIds, setLockTeacherIds] = useState<string[]>([]);
   const [lockTeacherMode, setLockTeacherMode] = useState<'agihan' | 'co_teaching'>('agihan');
   const [lockClassIds, setLockClassIds] = useState<string[]>([]);
+  const [lockCustomName, setLockCustomName] = useState<string>('');
+  const [lockCustomShortCode, setLockCustomShortCode] = useState<string>('');
   const [showAllLockTeachers, setShowAllLockTeachers] = useState<boolean>(false);
+
+  const [specialRecessModalOpen, setSpecialRecessModalOpen] = useState(false);
+  const [specialRecessDraft, setSpecialRecessDraft] = useState<SpecialRecessSettings>({
+    enabled: false,
+    groups: [],
+  });
 
   const [logoError, setLogoError] = useState<string | null>(null);
 
@@ -306,6 +318,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
         ? 'Literasi'
         : kind === 'numerasi'
         ? 'Numerasi'
+        : kind === 'lain_lain'
+        ? 'Lain-lain'
         : 'PdP';
     const defaultKokoDay = getDefaultKokurikulumDayIndex(settings.dayPattern);
 
@@ -359,6 +373,16 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           };
         }
 
+        if (kind === 'lain_lain') {
+          const nextShort = s.customShortCode?.trim() || '';
+          const nextName = s.customName?.trim() || '';
+          return {
+            ...s,
+            kind,
+            label: nextShort || nextName || defaultLabel,
+          };
+        }
+
         if (kind === 'pdp') {
           for (const [k, v] of Object.entries(currentLocks)) {
             if (v.kind === s.kind) {
@@ -374,6 +398,28 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
         }
 
         return { ...s, kind, label: defaultLabel };
+      })
+    );
+  };
+
+  const handleLainLainFieldChange = (
+    track: ScheduleTrack,
+    slotIndex: number,
+    field: 'customName' | 'customShortCode',
+    value: string
+  ) => {
+    updateTrackSlots(track, (slots) =>
+      slots.map((s, i) => {
+        if (i !== slotIndex) return s;
+        const nextName = field === 'customName' ? value : s.customName ?? '';
+        const nextShort =
+          field === 'customShortCode' ? value : s.customShortCode ?? '';
+        return {
+          ...s,
+          customName: nextName,
+          customShortCode: nextShort,
+          label: nextShort.trim() || nextName.trim() || 'Lain-lain',
+        };
       })
     );
   };
@@ -416,7 +462,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
       | 'pembentukan_karakter'
       | 'kokurikulum'
       | 'literasi'
-      | 'numerasi',
+      | 'numerasi'
+      | 'lain_lain',
     trackSubjects: Subject[]
   ): string => {
     if (kind === 'pembentukan_karakter') {
@@ -487,7 +534,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
       | 'pembentukan_karakter'
       | 'kokurikulum'
       | 'literasi'
-      | 'numerasi',
+      | 'numerasi'
+      | 'lain_lain',
     preferredDayKey?: number
   ) => {
     const source =
@@ -503,6 +551,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
         ? 'literasi'
         : slot?.kind === 'numerasi'
         ? 'numerasi'
+        : slot?.kind === 'lain_lain'
+        ? 'lain_lain'
         : 'perhimpunan');
 
     const matchingLockEntry = slot?.lockedSubjectByDay
@@ -551,6 +601,10 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           : 'co_teaching')
     );
     setLockClassIds(existing?.classIds ?? slot?.defaultClassIds ?? []);
+    setLockCustomName(existing?.customName ?? slot?.customName ?? '');
+    setLockCustomShortCode(
+      existing?.customShortCode ?? slot?.customShortCode ?? ''
+    );
     setShowAllLockTeachers(false);
   };
 
@@ -602,9 +656,13 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           lockKind === 'pdp' ||
           lockKind === 'pembentukan_karakter' ||
           lockKind === 'literasi' ||
-          lockKind === 'numerasi'
+          lockKind === 'numerasi' ||
+          lockKind === 'lain_lain'
             ? lockTeacherIds
             : [];
+
+        const trimmedCustomName = lockCustomName.trim();
+        const trimmedCustomShort = lockCustomShortCode.trim();
 
         currentMap[lockDayKey] = {
           kind: lockKind,
@@ -620,7 +678,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           teacherMode:
             (lockKind === 'pembentukan_karakter' ||
               lockKind === 'literasi' ||
-              lockKind === 'numerasi') &&
+              lockKind === 'numerasi' ||
+              lockKind === 'lain_lain') &&
             effectiveTeachers.length >= 2
               ? lockTeacherMode
               : undefined,
@@ -628,6 +687,12 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             lockKind === 'kokurikulum' && lockClassIds.length > 0
               ? lockClassIds
               : undefined,
+          ...(lockKind === 'lain_lain'
+            ? {
+                customName: trimmedCustomName || undefined,
+                customShortCode: trimmedCustomShort || undefined,
+              }
+            : {}),
         };
         const syncDefaultTeachers =
           (lockDayKey === -1 &&
@@ -635,14 +700,29 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
               (s.kind === 'pembentukan_karakter' &&
                 lockKind === 'pembentukan_karakter') ||
               (s.kind === 'literasi' && lockKind === 'literasi') ||
-              (s.kind === 'numerasi' && lockKind === 'numerasi'))) ||
+              (s.kind === 'numerasi' && lockKind === 'numerasi') ||
+              (s.kind === 'lain_lain' && lockKind === 'lain_lain'))) ||
           (s.kind === 'pembentukan_karakter' &&
             lockKind === 'pembentukan_karakter') ||
           (s.kind === 'literasi' && lockKind === 'literasi') ||
-          (s.kind === 'numerasi' && lockKind === 'numerasi');
+          (s.kind === 'numerasi' && lockKind === 'numerasi') ||
+          (s.kind === 'lain_lain' && lockKind === 'lain_lain');
         return {
           ...s,
           lockedSubjectByDay: currentMap,
+          ...(s.kind === 'lain_lain' &&
+          lockKind === 'lain_lain' &&
+          lockDayKey === -1
+            ? {
+                customName: trimmedCustomName || s.customName,
+                customShortCode: trimmedCustomShort || s.customShortCode,
+                label:
+                  trimmedCustomShort ||
+                  trimmedCustomName ||
+                  s.label ||
+                  'Lain-lain',
+              }
+            : {}),
           defaultTeacherIds:
             lockKind === 'kokurikulum'
               ? []
@@ -738,7 +818,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
       {/* Per-Day Slot Limit Bar */}
       <div className="px-4 py-2.5 bg-slate-50/60 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3">
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0">
-          Jumlah Slot Mengikut Hari (Pulang Awal):
+          Jumlah Slot Mengikut Hari:
         </span>
         <div className="flex flex-wrap items-center gap-2">
           {days.map((dayName, dIdx) => {
@@ -795,6 +875,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             const isLit = pt.kind === 'literasi';
             const isNum = pt.kind === 'numerasi';
             const isPerhimpunan = pt.kind === 'perhimpunan';
+            const isLain = pt.kind === 'lain_lain';
 
             return (
               <div
@@ -812,6 +893,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                     ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/50 dark:bg-emerald-950/30'
                     : isPerhimpunan
                     ? 'border-teal-300 dark:border-teal-700 bg-teal-50/50 dark:bg-teal-950/30'
+                    : isLain
+                    ? 'border-cyan-300 dark:border-cyan-700 bg-cyan-50/50 dark:bg-cyan-950/30'
                     : 'border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40'
                 }`}
               >
@@ -830,6 +913,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       ? 'bg-emerald-600'
                       : isPerhimpunan
                       ? 'bg-teal-600'
+                      : isLain
+                      ? 'bg-cyan-600'
                       : headerBg
                   }`}
                 >
@@ -937,8 +1022,63 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       <option value="numerasi">Numerasi</option>
                       <option value="kokurikulum">Kokurikulum</option>
                       <option value="perhimpunan">Perhimpunan (PER)</option>
+                      <option value="lain_lain">Lain-lain</option>
                     </select>
                   </div>
+
+                  {/* Custom activity inputs when Lain-lain is selected */}
+                  {isLain && (
+                    <div className="space-y-1.5 bg-white/90 dark:bg-slate-900/90 border border-cyan-200 dark:border-cyan-800 rounded-md p-1.5">
+                      <div>
+                        <label className="block text-[9.5px] font-bold text-cyan-900 dark:text-cyan-200 mb-0.5">
+                          Nama Aktiviti
+                        </label>
+                        <input
+                          type="text"
+                          value={pt.customName ?? ''}
+                          onChange={(e) =>
+                            handleLainLainFieldChange(
+                              track,
+                              idx,
+                              'customName',
+                              e.target.value
+                            )
+                          }
+                          placeholder="cth: Solat Zohor"
+                          className="w-full px-1.5 py-1 text-[10.5px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[9.5px] font-bold text-cyan-900 dark:text-cyan-200 mb-0.5">
+                          Singkatan
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={14}
+                          value={pt.customShortCode ?? ''}
+                          onChange={(e) =>
+                            handleLainLainFieldChange(
+                              track,
+                              idx,
+                              'customShortCode',
+                              e.target.value
+                            )
+                          }
+                          placeholder="cth: SZ"
+                          className="w-full px-1.5 py-1 text-[10.5px] font-mono-tabular font-bold border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-600"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openLockModal(track, idx, 'lain_lain')}
+                        className="w-full px-1.5 py-1 text-[10px] font-semibold text-cyan-800 dark:text-cyan-200 bg-cyan-50 dark:bg-cyan-950/60 hover:bg-cyan-100 border border-cyan-200 dark:border-cyan-700 rounded text-left truncate"
+                      >
+                        {(pt.defaultTeacherIds?.length ?? 0) > 0
+                          ? `${pt.defaultTeacherIds!.length} Guru Ditag`
+                          : '+ Tag Guru (Pilihan)'}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Teacher tagging ONLY for Pembentukan Karakter, Literasi, Numerasi (NOT Kokurikulum) */}
                   {(isPK || isLit || isNum) && (() => {
@@ -1058,6 +1198,10 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                                 ? 'Numerasi'
                                 : rule.kind === 'kokurikulum'
                                 ? `Kokurikulum${kokoClassCount}`
+                                : rule.kind === 'lain_lain'
+                                ? rule.customShortCode ||
+                                  rule.customName ||
+                                  'Lain-lain'
                                 : subj?.code || subj?.name || 'Subjek'}
                             </span>
                             <button
@@ -1395,18 +1539,82 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
 
       {/* Interactive Slot Builder separated by schoolLevel */}
       <div className="space-y-4">
-        <div className="flex items-center gap-2">
-          <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              {settings.schoolLevel === 'rendah'
-                ? 'Pratonton & Ubah Suai Susunan Waktu Harian (KP27 & KSSR)'
-                : 'Pratonton & Ubah Suai Susunan Waktu Harian (KSSM)'}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Ubah tempoh masa (minit), jenis slot, atau tagging guru Pembentukan Karakter / Literasi / Numerasi. Perubahan guru akan disegerakkan terus dengan Jadual Kelas dan Jadual Individu Guru.
-            </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {settings.schoolLevel === 'rendah'
+                  ? 'Pratonton & Ubah Suai Susunan Waktu Harian (KP27 & KSSR)'
+                  : 'Pratonton & Ubah Suai Susunan Waktu Harian (KSSM)'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ubah tempoh masa (minit), jenis slot, atau tagging guru Pembentukan Karakter / Literasi / Numerasi. Perubahan guru akan disegerakkan terus dengan Jadual Kelas dan Jadual Individu Guru.
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const existingGroups = settings.specialRecess?.groups ?? [];
+              const fallbackGroups: SpecialRecessGroup[] =
+                existingGroups.length >= 2
+                  ? existingGroups.map((g) => ({
+                      ...g,
+                      classIds: [...g.classIds],
+                    }))
+                  : [
+                      existingGroups[0]
+                        ? {
+                            ...existingGroups[0],
+                            classIds: [...existingGroups[0].classIds],
+                          }
+                        : {
+                            id: 'rehat_sesi_1',
+                            name: 'Rehat Sesi 1',
+                            classIds: [],
+                            rehatSlotIndex: 4,
+                            startTime: kssrTimes[4]?.start ?? '09:30',
+                            endTime: formatMinutesToHHMM(
+                              parseTimeToMinutes(kssrTimes[4]?.start ?? '09:30') +
+                                (settings.recessDurationMinutes || 20)
+                            ),
+                            durationMinutes: settings.recessDurationMinutes || 20,
+                          },
+                      {
+                        id: 'rehat_sesi_2',
+                        name: 'Rehat Sesi 2',
+                        classIds: [],
+                        rehatSlotIndex: 5,
+                        startTime: kssrTimes[5]?.start ?? '10:00',
+                        endTime: formatMinutesToHHMM(
+                          parseTimeToMinutes(kssrTimes[5]?.start ?? '10:00') +
+                            (settings.recessDurationMinutes || 20)
+                        ),
+                        durationMinutes: settings.recessDurationMinutes || 20,
+                      },
+                    ];
+              setSpecialRecessDraft({
+                enabled: Boolean(settings.specialRecess?.enabled),
+                groups: fallbackGroups,
+              });
+              setSpecialRecessModalOpen(true);
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
+              settings.specialRecess?.enabled
+                ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200 hover:bg-amber-100'
+                : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            <span>
+              Tetapan Rehat Khas
+              {settings.specialRecess?.enabled
+                ? ` (${settings.specialRecess.groups.length} Sesi Aktif)`
+                : ''}
+            </span>
+          </button>
         </div>
 
         {settings.schoolLevel === 'rendah' &&
@@ -1560,6 +1768,14 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                             : 'co_teaching')
                       );
                       setLockClassIds(existing.classIds ?? []);
+                      setLockCustomName(
+                        existing.customName ?? modalSlot?.customName ?? ''
+                      );
+                      setLockCustomShortCode(
+                        existing.customShortCode ??
+                          modalSlot?.customShortCode ??
+                          ''
+                      );
                       setShowAllLockTeachers(false);
                     } else {
                       setShowAllLockTeachers(false);
@@ -1724,15 +1940,69 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       </div>
                     </div>
                   </label>
+
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                    <input
+                      type="radio"
+                      name="lockKind"
+                      checked={lockKind === 'lain_lain'}
+                      onChange={() => {
+                        setLockKind('lain_lain');
+                        setShowAllLockTeachers(false);
+                      }}
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Kunci Aktiviti Lain-lain (Khas)
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Isikan nama aktiviti dan singkatan untuk dipaparkan di Jadual Induk, Kelas & Guru.
+                      </div>
+                    </div>
+                  </label>
                 </div>
               </div>
+
+              {lockKind === 'lain_lain' && (
+                <div className="rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/50 dark:bg-cyan-950/30 p-3 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Nama Aktiviti
+                      </label>
+                      <input
+                        type="text"
+                        value={lockCustomName}
+                        onChange={(e) => setLockCustomName(e.target.value)}
+                        placeholder="cth: Bacaan Yasin"
+                        className="w-full px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Singkatan (Di Jadual)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={lockCustomShortCode}
+                        onChange={(e) => setLockCustomShortCode(e.target.value)}
+                        placeholder="cth: BY"
+                        className="w-full px-3 py-1.5 text-xs font-mono-tabular font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {(lockKind === 'pdp' ||
                 lockKind === 'pembentukan_karakter' ||
                 lockKind === 'literasi' ||
                 lockKind === 'numerasi' ||
-                lockKind === 'kokurikulum') && (
+                lockKind === 'kokurikulum' ||
+                lockKind === 'lain_lain') && (
                 <div className="space-y-3 pt-1">
+                  {lockKind !== 'lain_lain' && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       {lockKind === 'pdp'
@@ -1781,8 +2051,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       </div>
                     )}
                   </div>
+                  )}
 
-                  {/* Teacher Tagging is shown for PdP, PK, Literasi, Numerasi — NOT Kokurikulum */}
+                  {/* Teacher Tagging is shown for PdP, PK, Literasi, Numerasi, Lain-lain — NOT Kokurikulum */}
                   {teachers.length > 0 && lockKind !== 'kokurikulum' && (() => {
                     const mappedTeacherIdSet = new Set(
                       getMappedTeacherIdsForSubject(lockSubjectId)
@@ -2053,7 +2324,12 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
               </button>
               <button
                 type="button"
-                disabled={lockKind === 'pdp' && !lockSubjectId}
+                disabled={
+                  (lockKind === 'pdp' && !lockSubjectId) ||
+                  (lockKind === 'lain_lain' &&
+                    !lockCustomShortCode.trim() &&
+                    !lockCustomName.trim())
+                }
                 onClick={() => {
                   saveLockRule();
                   setEditingLockModal(null);
@@ -2067,6 +2343,565 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal: Tetapan Rehat Khas (2 atau 3 Sesi Rehat Mengikut Kelas / Kumpulan) */}
+      {specialRecessModalOpen && (() => {
+        const sortedClasses = [...classes].sort(
+          (a, b) => a.levelNumber - b.levelNumber || a.name.localeCompare(b.name)
+        );
+        const maxSlotOptions = Math.max(
+          settings.kp27Slots.length,
+          settings.kssrKssmSlots.length,
+          8
+        );
+
+        const applyPresetSessions = (count: 2 | 3) => {
+          const tahap1Ids = sortedClasses
+            .filter((c) => c.levelNumber <= (count === 3 ? 2 : 3))
+            .map((c) => c.id);
+          const tahapMidIds =
+            count === 3
+              ? sortedClasses
+                  .filter((c) => c.levelNumber >= 3 && c.levelNumber <= 4)
+                  .map((c) => c.id)
+              : [];
+          const tahap2Ids = sortedClasses
+            .filter((c) => c.levelNumber >= (count === 3 ? 5 : 4))
+            .map((c) => c.id);
+
+          const dur = Math.max(10, settings.recessDurationMinutes || 20);
+          const slot1Idx = Math.min(4, maxSlotOptions - 1);
+          const slot2Idx = Math.min(5, maxSlotOptions - 1);
+          const slot3Idx = Math.min(6, maxSlotOptions - 1);
+
+          const s1Start = kssrTimes[slot1Idx]?.start ?? '09:30';
+          const s1End = formatMinutesToHHMM(parseTimeToMinutes(s1Start) + dur);
+          const s2Start = kssrTimes[slot2Idx]?.start ?? '10:00';
+          const s2End = formatMinutesToHHMM(parseTimeToMinutes(s2Start) + dur);
+          const s3Start = kssrTimes[slot3Idx]?.start ?? '10:30';
+          const s3End = formatMinutesToHHMM(parseTimeToMinutes(s3Start) + dur);
+
+          const nextGroups: SpecialRecessGroup[] =
+            count === 2
+              ? [
+                  {
+                    id: 'rehat_sesi_1',
+                    name: 'Rehat Sesi 1 (Tahap 1)',
+                    classIds: tahap1Ids,
+                    rehatSlotIndex: slot1Idx,
+                    startTime: s1Start,
+                    endTime: s1End,
+                    durationMinutes: dur,
+                  },
+                  {
+                    id: 'rehat_sesi_2',
+                    name: 'Rehat Sesi 2 (Tahap 2)',
+                    classIds: tahap2Ids,
+                    rehatSlotIndex: slot2Idx,
+                    startTime: s2Start,
+                    endTime: s2End,
+                    durationMinutes: dur,
+                  },
+                ]
+              : [
+                  {
+                    id: 'rehat_sesi_1',
+                    name: 'Rehat Sesi 1 (Tahun/Ting. 1–2)',
+                    classIds: tahap1Ids,
+                    rehatSlotIndex: slot1Idx,
+                    startTime: s1Start,
+                    endTime: s1End,
+                    durationMinutes: dur,
+                  },
+                  {
+                    id: 'rehat_sesi_2',
+                    name: 'Rehat Sesi 2 (Tahun/Ting. 3–4)',
+                    classIds: tahapMidIds,
+                    rehatSlotIndex: slot2Idx,
+                    startTime: s2Start,
+                    endTime: s2End,
+                    durationMinutes: dur,
+                  },
+                  {
+                    id: 'rehat_sesi_3',
+                    name: 'Rehat Sesi 3 (Tahun/Ting. 5–6)',
+                    classIds: tahap2Ids,
+                    rehatSlotIndex: slot3Idx,
+                    startTime: s3Start,
+                    endTime: s3End,
+                    durationMinutes: dur,
+                  },
+                ];
+
+          setSpecialRecessDraft((prev) => ({
+            ...prev,
+            groups: nextGroups,
+          }));
+        };
+
+        const toggleClassInGroup = (groupId: string, classId: string) => {
+          setSpecialRecessDraft((prev) => ({
+            ...prev,
+            groups: prev.groups.map((g) => {
+              if (g.id === groupId) {
+                const exists = g.classIds.includes(classId);
+                return {
+                  ...g,
+                  classIds: exists
+                    ? g.classIds.filter((id) => id !== classId)
+                    : [...g.classIds, classId],
+                };
+              }
+              // Remove class from other groups so each class belongs to at most 1 recess session
+              return {
+                ...g,
+                classIds: g.classIds.filter((id) => id !== classId),
+              };
+            }),
+          }));
+        };
+
+        const updateGroupField = (
+          groupId: string,
+          patch: Partial<SpecialRecessGroup>
+        ) => {
+          setSpecialRecessDraft((prev) => ({
+            ...prev,
+            groups: prev.groups.map((g) => {
+              if (g.id !== groupId) return g;
+              const updated = { ...g, ...patch };
+              if (updated.startTime && updated.endTime) {
+                const diff =
+                  parseTimeToMinutes(updated.endTime) -
+                  parseTimeToMinutes(updated.startTime);
+                if (diff >= 5) {
+                  updated.durationMinutes = diff;
+                }
+              }
+              return updated;
+            }),
+          }));
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="special-recess-title"
+          >
+            <div className="no-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="special-recess-title"
+                      className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      Tetapan Rehat Khas (Mengikut Kelas / Kumpulan)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Sesuai untuk sekolah yang mempunyai 2 atau 3 sesi waktu rehat berbeza.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSpecialRecessModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                  aria-label="Tutup tetapan rehat khas"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
+                {/* Enable Switch */}
+                <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+                  <div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Aktifkan Tetapan Rehat Khas Mengikut Kelas / Sesi
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Apabila diaktifkan, kelas yang ditanda dalam sesuatu kumpulan akan menggunakan slot dan masa rehat khas masing-masing semasa janaan jadual, paparan jadual kelas, jadual induk &amp; cetakan PDF.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={specialRecessDraft.enabled}
+                    onChange={(e) =>
+                      setSpecialRecessDraft((prev) => ({
+                        ...prev,
+                        enabled: e.target.checked,
+                      }))
+                    }
+                    className="mt-1 h-5 w-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                  />
+                </label>
+
+                {specialRecessDraft.enabled && (
+                  <div className="space-y-4">
+                    {/* Quick Action Bar for 2/3 sessions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => applyPresetSessions(2)}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100"
+                        >
+                          Praset 2 Sesi Rehat
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyPresetSessions(3)}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100"
+                        >
+                          Praset 3 Sesi Rehat
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextNum = specialRecessDraft.groups.length + 1;
+                          const nextSlotIdx = Math.min(
+                            maxSlotOptions - 1,
+                            3 + nextNum
+                          );
+                          const refStart =
+                            kssrTimes[nextSlotIdx]?.start ?? '10:30';
+                          const dur = settings.recessDurationMinutes || 20;
+                          const refEnd = formatMinutesToHHMM(
+                            parseTimeToMinutes(refStart) + dur
+                          );
+                          setSpecialRecessDraft((prev) => ({
+                            ...prev,
+                            groups: [
+                              ...prev.groups,
+                              {
+                                id: `rehat_sesi_${Date.now().toString(36)}`,
+                                name: `Rehat Sesi ${nextNum}`,
+                                classIds: [],
+                                rehatSlotIndex: nextSlotIdx,
+                                startTime: refStart,
+                                endTime: refEnd,
+                                durationMinutes: dur,
+                              },
+                            ],
+                          }));
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Tambah Sesi Rehat
+                      </button>
+                    </div>
+
+                    {/* Group Cards */}
+                    <div className="space-y-3">
+                      {specialRecessDraft.groups.map((grp, gIdx) => {
+                        const durDisplay =
+                          grp.startTime && grp.endTime
+                            ? Math.max(
+                                5,
+                                parseTimeToMinutes(grp.endTime) -
+                                  parseTimeToMinutes(grp.startTime)
+                              )
+                            : grp.durationMinutes ?? 20;
+
+                        return (
+                          <div
+                            key={grp.id}
+                            className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 p-3.5 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                                <span className="w-6 h-6 rounded-md bg-amber-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                                  {gIdx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={grp.name}
+                                  onChange={(e) =>
+                                    updateGroupField(grp.id, {
+                                      name: e.target.value,
+                                    })
+                                  }
+                                  placeholder={`Rehat Sesi ${gIdx + 1}`}
+                                  className="flex-1 px-2.5 py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900"
+                                />
+                              </div>
+
+                              {specialRecessDraft.groups.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSpecialRecessDraft((prev) => ({
+                                      ...prev,
+                                      groups: prev.groups.filter(
+                                        (x) => x.id !== grp.id
+                                      ),
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Buang
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Slot Position & Recess Clock Time */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                  Kedudukan Slot Rehat
+                                </label>
+                                <select
+                                  value={grp.rehatSlotIndex}
+                                  onChange={(e) => {
+                                    const nextIdx = Number(e.target.value);
+                                    const tplStart =
+                                      kssrTimes[nextIdx]?.start ??
+                                      grp.startTime ??
+                                      '09:30';
+                                    const tplEnd = formatMinutesToHHMM(
+                                      parseTimeToMinutes(tplStart) +
+                                        (grp.durationMinutes ||
+                                          settings.recessDurationMinutes ||
+                                          20)
+                                    );
+                                    updateGroupField(grp.id, {
+                                      rehatSlotIndex: nextIdx,
+                                      startTime: tplStart,
+                                      endTime: tplEnd,
+                                    });
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                >
+                                  {Array.from(
+                                    { length: maxSlotOptions },
+                                    (_, idx) => (
+                                      <option key={idx} value={idx}>
+                                        Slot {idx + 1}
+                                      </option>
+                                    )
+                                  )}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                  Masa Mula Rehat
+                                </label>
+                                <input
+                                  type="time"
+                                  value={grp.startTime ?? '09:30'}
+                                  onChange={(e) => {
+                                    const newStart = e.target.value;
+                                    const newEnd = formatMinutesToHHMM(
+                                      parseTimeToMinutes(newStart) +
+                                        (grp.durationMinutes ||
+                                          settings.recessDurationMinutes ||
+                                          20)
+                                    );
+                                    updateGroupField(grp.id, {
+                                      startTime: newStart,
+                                      endTime: newEnd,
+                                    });
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                  Masa Tamat Rehat ({durDisplay} min)
+                                </label>
+                                <input
+                                  type="time"
+                                  value={grp.endTime ?? '09:50'}
+                                  onChange={(e) =>
+                                    updateGroupField(grp.id, {
+                                      endTime: e.target.value,
+                                    })
+                                  }
+                                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Class Checkboxes */}
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                  Pilih Kelas ({grp.classIds.length} dipilih):
+                                </span>
+                                {sortedClasses.length > 0 && (
+                                  <div className="flex items-center gap-2 text-[11px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const ids = sortedClasses
+                                          .filter((c) => c.levelNumber <= 3)
+                                          .map((c) => c.id);
+                                        setSpecialRecessDraft((prev) => ({
+                                          ...prev,
+                                          groups: prev.groups.map((item) =>
+                                            item.id === grp.id
+                                              ? { ...item, classIds: ids }
+                                              : {
+                                                  ...item,
+                                                  classIds:
+                                                    item.classIds.filter(
+                                                      (id) => !ids.includes(id)
+                                                    ),
+                                                }
+                                          ),
+                                        }));
+                                      }}
+                                      className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                                    >
+                                      {settings.schoolLevel === 'rendah'
+                                        ? 'Tahap 1 (T1–T3)'
+                                        : 'Men. Rendah (T1–T3)'}
+                                    </button>
+                                    <span className="text-slate-300">|</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const ids = sortedClasses
+                                          .filter((c) => c.levelNumber >= 4)
+                                          .map((c) => c.id);
+                                        setSpecialRecessDraft((prev) => ({
+                                          ...prev,
+                                          groups: prev.groups.map((item) =>
+                                            item.id === grp.id
+                                              ? { ...item, classIds: ids }
+                                              : {
+                                                  ...item,
+                                                  classIds:
+                                                    item.classIds.filter(
+                                                      (id) => !ids.includes(id)
+                                                    ),
+                                                }
+                                          ),
+                                        }));
+                                      }}
+                                      className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                                    >
+                                      {settings.schoolLevel === 'rendah'
+                                        ? 'Tahap 2 (T4–T6)'
+                                        : 'Men. Atas (T4–T6)'}
+                                    </button>
+                                    <span className="text-slate-300">|</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateGroupField(grp.id, {
+                                          classIds: [],
+                                        })
+                                      }
+                                      className="font-semibold text-slate-500 hover:text-red-600"
+                                    >
+                                      Kosongkan
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {sortedClasses.length === 0 ? (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5">
+                                  Tiada kelas berdaftar lagi. Sila daftar kelas di menu Daftar Kelas terlebih dahulu.
+                                </p>
+                              ) : (
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                                  {sortedClasses.map((cls) => {
+                                    const checked = grp.classIds.includes(
+                                      cls.id
+                                    );
+                                    const otherGrp = !checked
+                                      ? specialRecessDraft.groups.find(
+                                          (other) =>
+                                            other.id !== grp.id &&
+                                            other.classIds.includes(cls.id)
+                                        )
+                                      : undefined;
+                                    return (
+                                      <label
+                                        key={cls.id}
+                                        className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                          checked
+                                            ? 'bg-white dark:bg-slate-900 border-amber-500 text-amber-950 dark:text-amber-200 font-bold shadow-2xs'
+                                            : 'bg-white/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-1.5 min-w-0">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              toggleClassInGroup(grp.id, cls.id)
+                                            }
+                                            className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                                          />
+                                          <span className="truncate">
+                                            {cls.name}
+                                          </span>
+                                        </span>
+                                        <span className="text-[9px] font-semibold text-slate-400 shrink-0">
+                                          {otherGrp
+                                            ? `S${
+                                                specialRecessDraft.groups.indexOf(
+                                                  otherGrp
+                                                ) + 1
+                                              }`
+                                            : cls.defaultCurriculum}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSpecialRecessModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({
+                      ...settings,
+                      specialRecess: specialRecessDraft,
+                    });
+                    setSpecialRecessModalOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Simpan Tetapan Rehat Khas
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

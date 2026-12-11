@@ -12,6 +12,7 @@ import {
 } from '../types/timetable';
 import {
   PeriodTimeInfo,
+  computeClassPeriodTimes,
   computeTrackPeriodTimes,
   getDayNames,
   getDefaultKokurikulumDayIndex,
@@ -172,14 +173,14 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
       return { suggestedEmptyKeys: suggested, conflictEmptyKeys: conflicted };
     }
     const clsTrack = getTrackForCurriculum(cls.defaultCurriculum);
-    const trackPeriods = clsTrack === 'KP27' ? kp27Periods : kssrPeriods;
+    const classPeriods = computeClassPeriodTimes(settings, cls);
     const limit = getMaxSlotsForDay(settings, clsTrack, selectedDay);
     const occupied = new Set(
       timetable
         .filter((s) => s.classId === cls.id && s.dayIndex === selectedDay)
         .map((s) => s.periodIndex)
     );
-    trackPeriods.forEach((p) => {
+    classPeriods.forEach((p) => {
       if (p.kind === 'rehat' || p.periodIndex >= limit) return;
       if (occupied.has(p.periodIndex)) return;
       const key = `${cls.id}_${selectedDay}_${p.periodIndex}`;
@@ -292,12 +293,17 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
     dayIndex: number,
     period: PeriodTimeInfo
   ) => {
-    if (period.kind === 'rehat') {
+    const targetCls = classes.find((c) => c.id === classId);
+    const effectivePeriod = targetCls
+      ? computeClassPeriodTimes(settings, targetCls).find(
+          (cp) => cp.periodIndex === period.periodIndex
+        ) ?? period
+      : period;
+    if (effectivePeriod.kind === 'rehat') {
       setDropWarning('Slot tidak boleh diletakkan ke dalam waktu REHAT.');
       clearMoveState();
       return;
     }
-    const targetCls = classes.find((c) => c.id === classId);
     if (targetCls?.isScheduleLocked) {
       setDropWarning(
         `Jadual kelas ${targetCls.name} telah dikunci. Sila buka kunci kelas terlebih dahulu.`
@@ -464,6 +470,15 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
   ) => {
     if (trackClasses.length === 0) return null;
     const dayLimit = getMaxSlotsForDay(settings, track, selectedDay);
+    const trackClassPeriodsMap = new Map(
+      trackClasses.map((cls) => [cls.id, computeClassPeriodTimes(settings, cls)])
+    );
+    const hasSpecialRecessInTrack = Boolean(
+      settings.specialRecess?.enabled &&
+        trackClasses.some((cls) =>
+          settings.specialRecess?.groups.some((g) => g.classIds.includes(cls.id))
+        )
+    );
 
     return (
       <div className="print-area bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
@@ -510,8 +525,15 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                   const defaultKokoDay = getDefaultKokurikulumDayIndex(
                     settings.dayPattern
                   );
+                  const allTrackClassesRehat = hasSpecialRecessInTrack
+                    ? trackClasses.every(
+                        (cls) =>
+                          trackClassPeriodsMap.get(cls.id)?.[p.periodIndex]
+                            ?.kind === 'rehat'
+                      )
+                    : p.kind === 'rehat';
                   const effectiveDayKind =
-                    p.kind === 'rehat'
+                    allTrackClassesRehat
                       ? 'rehat'
                       : dayRule
                       ? dayRule.kind
@@ -525,6 +547,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                       ? selectedDay === defaultKokoDay
                         ? 'kokurikulum'
                         : 'pdp'
+                      : p.kind === 'rehat'
+                      ? 'pdp'
                       : p.kind;
 
                   return (
@@ -541,6 +565,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                           ? 'bg-violet-700 min-w-[78px]'
                           : effectiveDayKind === 'kokurikulum'
                           ? 'bg-emerald-700 min-w-[78px]'
+                          : effectiveDayKind === 'lain_lain'
+                          ? 'bg-cyan-700 min-w-[78px]'
                           : effectiveDayKind === 'perhimpunan'
                           ? 'bg-teal-700 min-w-[68px]'
                           : 'min-w-[80px]'
@@ -562,6 +588,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {trackClasses.map((cls) => {
                 const isClassLocked = Boolean(cls.isScheduleLocked);
+                const clsPeriods =
+                  trackClassPeriodsMap.get(cls.id) ?? periods;
                 return (
                   <tr
                     key={cls.id}
@@ -623,7 +651,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                     </td>
 
                     {periods.map((p) => {
-                      if (p.periodIndex >= dayLimit) {
+                      const clsP = clsPeriods[p.periodIndex] ?? p;
+                      if (clsP.periodIndex >= dayLimit) {
                         return (
                           <td
                             key={p.id}
@@ -635,13 +664,18 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                         );
                       }
 
-                      if (p.kind === 'rehat') {
+                      if (clsP.kind === 'rehat') {
                         return (
                           <td
                             key={p.id}
-                            className="bg-amber-50/80 dark:bg-amber-950/40 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300 select-none"
+                            className="bg-amber-50/80 dark:bg-amber-950/40 border-r border-slate-200 dark:border-slate-800 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300 select-none px-1"
                           >
-                            REHAT
+                            <div>REHAT</div>
+                            {hasSpecialRecessInTrack && (
+                              <div className="text-[8.5px] font-mono-tabular font-normal text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                                {clsP.start}-{clsP.end}
+                              </div>
+                            )}
                           </td>
                         );
                       }
@@ -713,6 +747,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                       const isLit = slot?.slotKind === 'literasi';
                       const isNum = slot?.slotKind === 'numerasi';
                       const isKoko = slot?.slotKind === 'kokurikulum';
+                      const isLain = slot?.slotKind === 'lain_lain';
                       const isMergedCard = Boolean(slot && mergedSubj);
                       const isCoTeachCard =
                         !isMergedCard &&
@@ -728,7 +763,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                               setHoverTarget({
                                 classId: cls.id,
                                 dayIndex: selectedDay,
-                                periodIndex: p.periodIndex,
+                                periodIndex: clsP.periodIndex,
                               });
                             }
                           }}
@@ -737,10 +772,10 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                           }}
                           onDrop={(e) => {
                             e.preventDefault();
-                            handleDropOnCell(cls.id, selectedDay, p);
+                            handleDropOnCell(cls.id, selectedDay, clsP);
                           }}
                           onClick={(e) =>
-                            handleCellClick(e, cls, p, slot, isClassLocked)
+                            handleCellClick(e, cls, clsP, slot, isClassLocked)
                           }
                           onDoubleClick={(e) => {
                             const target = e.target as HTMLElement | null;
@@ -751,7 +786,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                               );
                               return;
                             }
-                            openSlotEditor(cls, selectedDay, p, slot ?? null);
+                            openSlotEditor(cls, selectedDay, clsP, slot ?? null);
                           }}
                           className={`p-1 border-r border-slate-200 dark:border-slate-800 align-middle transition-colors touch-manipulation ${
                             hasHoverClash
@@ -812,6 +847,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                   ? 'bg-violet-50 dark:bg-violet-950/60 border-violet-300 dark:border-violet-700 text-violet-950 dark:text-violet-100'
                                   : isKoko
                                   ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
+                                  : isLain
+                                  ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-300 dark:border-cyan-700 text-cyan-950 dark:text-cyan-100'
                                   : isMergedCard || isCoTeachCard
                                   ? 'bg-white dark:bg-slate-800 border-indigo-300 dark:border-indigo-700 text-slate-900 dark:text-slate-100'
                                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-blue-400'
@@ -882,7 +919,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openSlotEditor(cls, selectedDay, p, slot);
+                                      openSlotEditor(cls, selectedDay, clsP, slot);
                                     }}
                                     title="Sunting subjek / guru / kunci (atau 2× klik slot)"
                                     className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 text-slate-300 hover:text-blue-600 rounded"
@@ -894,7 +931,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
 
                               {isMergedCard && mergedSubj ? (
                                 <div
-                                  className="relative h-12 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80"
+                                  className="relative min-h-12 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80"
                                   title={`${subj?.name || slot.customLabel || ''} (${
                                     primaryTeachers.map((t) => t.name).join(' + ') || '-'
                                   }) / ${mergedSubj.name} (${
@@ -919,8 +956,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                       vectorEffect="non-scaling-stroke"
                                     />
                                   </svg>
-                                  <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 leading-tight">
-                                    <div className="flex flex-col items-start max-w-[82%] text-sky-950">
+                                  <div className="relative z-10 min-h-12 flex flex-col justify-between gap-1 px-1 py-0.5 leading-tight">
+                                    <div className="flex flex-col items-start max-w-[85%] text-sky-950">
                                       <div className="flex items-center gap-0.5">
                                         {subj && (
                                           <CuteSubjectIcon
@@ -935,13 +972,13 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                             : slot.customLabel || 'SUB 1'}
                                         </span>
                                       </div>
-                                      <span className="text-[9px] font-mono-tabular font-semibold truncate text-sky-900/90">
+                                      <span className="text-[9px] font-mono-tabular font-semibold break-words leading-tight text-sky-900/90">
                                         {primaryTCodes.length > 0
                                           ? primaryTCodes.join('/')
                                           : 'Belum tag'}
                                       </span>
                                     </div>
-                                    <div className="flex flex-col items-end max-w-[82%] self-end text-indigo-950">
+                                    <div className="flex flex-col items-end max-w-[85%] self-end text-indigo-950">
                                       <div className="flex items-center gap-0.5">
                                         <span className="font-extrabold text-[11px] leading-none truncate">
                                           {mergedSubj.code || mergedSubj.name}
@@ -952,7 +989,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                           size={10}
                                         />
                                       </div>
-                                      <span className="text-[9px] font-mono-tabular font-semibold truncate text-indigo-900/90">
+                                      <span className="text-[9px] font-mono-tabular font-semibold break-words text-right leading-tight text-indigo-900/90">
                                         {mergedTCodes.length > 0
                                           ? mergedTCodes.join('/')
                                           : 'Belum tag'}
@@ -975,7 +1012,9 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                       title={
                                         isPerhimpunan
                                           ? 'Perhimpunan (PER)'
-                                          : subj?.name || slot.customLabel
+                                          : subj?.name ||
+                                            slot.customActivityName ||
+                                            slot.customLabel
                                       }
                                     >
                                       {subj
@@ -987,65 +1026,102 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                   </div>
 
                                   {isPerhimpunan ? null : isCoTeachCard ? (
-                                    <div
-                                      className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
-                                      title={slotTeachers.map((t) => t.name).join(' + ')}
-                                    >
-                                      <svg
-                                        viewBox="0 0 100 100"
-                                        preserveAspectRatio="none"
-                                        className="absolute inset-0 w-full h-full pointer-events-none"
-                                        aria-hidden="true"
+                                    slotTeachers.length > 2 ? (
+                                      <div
+                                        className="mt-1 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80 bg-gradient-to-br from-sky-50 via-indigo-50/80 to-violet-50 dark:from-indigo-950/60 dark:via-slate-900/80 dark:to-violet-950/50 px-1 py-1"
+                                        title={slotTeachers.map((t) => t.name).join(' + ')}
                                       >
-                                        <polygon points="0,0 100,0 0,100" fill="#E0F2FE" />
-                                        <polygon points="100,0 100,100 0,100" fill="#EDE9FE" />
-                                        <line
-                                          x1="0"
-                                          y1="100"
-                                          x2="100"
-                                          y2="0"
-                                          stroke="#6366F1"
-                                          strokeWidth="1.8"
-                                          vectorEffect="non-scaling-stroke"
-                                        />
-                                      </svg>
-                                      <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
-                                        <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
-                                          <span
-                                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                                            style={{
-                                              backgroundColor:
-                                                slotTeachers[0].avatarColor,
-                                            }}
-                                          />
-                                          <span className="truncate font-mono-tabular">
-                                            {slotTeachers[0].code ||
-                                              slotTeachers[0].name.split(' ')[0]}
+                                        <div className="flex items-center justify-between gap-1 px-0.5 pb-0.5 mb-0.5 border-b border-indigo-200/70 dark:border-indigo-700/60">
+                                          <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300 leading-none">
+                                            <Users className="w-2.5 h-2.5 shrink-0" />
+                                            Co-Teach
+                                          </span>
+                                          <span className="text-[8px] font-mono-tabular font-bold text-indigo-700 dark:text-indigo-300 leading-none">
+                                            {slotTeachers.length} guru
                                           </span>
                                         </div>
-                                        <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
-                                          <span className="truncate font-mono-tabular">
-                                            {slotTeachers
-                                              .slice(1)
-                                              .map(
-                                                (t) =>
-                                                  t.code || t.name.split(' ')[0]
-                                              )
-                                              .join('/')}
-                                          </span>
-                                          <span
-                                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                                            style={{
-                                              backgroundColor:
-                                                slotTeachers[1].avatarColor,
-                                            }}
-                                          />
+                                        <div className="grid grid-cols-2 gap-0.5">
+                                          {slotTeachers.map((t) => (
+                                            <div
+                                              key={t.id}
+                                              className="flex items-center gap-1 min-w-0 rounded-xs bg-white/80 dark:bg-slate-800/80 px-1 py-0.5"
+                                              title={t.name}
+                                            >
+                                              <span
+                                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                style={{
+                                                  backgroundColor: t.avatarColor,
+                                                }}
+                                              />
+                                              <span className="truncate font-mono-tabular text-[9px] font-bold text-slate-900 dark:text-slate-100 leading-none">
+                                                {t.code || t.name.split(' ')[0]}
+                                              </span>
+                                            </div>
+                                          ))}
                                         </div>
                                       </div>
-                                    </div>
-                                  ) : isKoko && tCodes.length === 0 ? null : (
+                                    ) : (
+                                      <div
+                                        className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
+                                        title={slotTeachers.map((t) => t.name).join(' + ')}
+                                      >
+                                        <svg
+                                          viewBox="0 0 100 100"
+                                          preserveAspectRatio="none"
+                                          className="absolute inset-0 w-full h-full pointer-events-none"
+                                          aria-hidden="true"
+                                        >
+                                          <polygon points="0,0 100,0 0,100" fill="#E0F2FE" />
+                                          <polygon points="100,0 100,100 0,100" fill="#EDE9FE" />
+                                          <line
+                                            x1="0"
+                                            y1="100"
+                                            x2="100"
+                                            y2="0"
+                                            stroke="#6366F1"
+                                            strokeWidth="1.8"
+                                            vectorEffect="non-scaling-stroke"
+                                          />
+                                        </svg>
+                                        <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
+                                          <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
+                                            <span
+                                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor:
+                                                  slotTeachers[0].avatarColor,
+                                              }}
+                                            />
+                                            <span className="truncate font-mono-tabular">
+                                              {slotTeachers[0].code ||
+                                                slotTeachers[0].name.split(' ')[0]}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
+                                            <span className="truncate font-mono-tabular">
+                                              {slotTeachers[1].code ||
+                                                slotTeachers[1].name.split(' ')[0]}
+                                            </span>
+                                            <span
+                                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor:
+                                                  slotTeachers[1].avatarColor,
+                                              }}
+                                            />
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )
+                                  ) : (isKoko || isLain) && tCodes.length === 0 ? null : (
                                     <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-600 dark:text-slate-300 text-center">
-                                      <span className="font-mono-tabular font-semibold truncate">
+                                      <span
+                                        className={`font-mono-tabular font-semibold ${
+                                          tCodes.length > 2
+                                            ? 'break-words leading-tight'
+                                            : 'truncate'
+                                        }`}
+                                      >
                                         {tCodes.length > 0 ? (
                                           tCodes.join('/')
                                         ) : (
@@ -1084,11 +1160,11 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                     activeMoveSlot,
                                     cls.id,
                                     selectedDay,
-                                    p
+                                    clsP
                                   );
                                   return;
                                 }
-                                openSlotEditor(cls, selectedDay, p, null);
+                                openSlotEditor(cls, selectedDay, clsP, null);
                               }}
                               className={`w-full h-9 rounded-md border border-dashed flex items-center justify-center text-[10px] transition-colors ${
                                 isSuggestedEmpty
@@ -1485,12 +1561,10 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                     (c) => c.id === activeMoveSlot.classId
                   );
                   if (!targetCls) return;
-                  const targetTrack = getTrackForCurriculum(
-                    targetCls.defaultCurriculum
-                  );
-                  const trackList =
-                    targetTrack === 'KP27' ? kp27Periods : kssrPeriods;
-                  const targetPeriod = trackList.find(
+                  const targetPeriod = computeClassPeriodTimes(
+                    settings,
+                    targetCls
+                  ).find(
                     (pr) => pr.periodIndex === activeMoveSlot.periodIndex
                   );
                   if (targetPeriod) {

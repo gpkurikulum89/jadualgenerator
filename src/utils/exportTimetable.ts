@@ -15,6 +15,7 @@ import {
 import {
   buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
+  computeClassPeriodTimes,
   computeTrackPeriodTimes,
   getDayNames,
   getDefaultKokurikulumDayIndex,
@@ -49,10 +50,12 @@ interface SlotCellMeta {
   type: 'empty' | 'rehat' | 'early' | 'slot';
   subjectText: string;
   teacherText: string;
+  rehatTimeText?: string;
   slotKind?: string;
   isCoTeach?: boolean;
   coT1?: string;
   coT2?: string;
+  coTeachers?: string[];
   isMergedSubject?: boolean;
   mergedSubjectText?: string;
   mergedTeacherText?: string;
@@ -150,6 +153,7 @@ function getHeaderFillForKind(
   if (kind === 'literasi') return [3, 105, 161];
   if (kind === 'numerasi') return [109, 40, 217];
   if (kind === 'kokurikulum') return [4, 120, 87];
+  if (kind === 'lain_lain') return [14, 116, 144];
   if (kind === 'perhimpunan') return [15, 118, 110];
   return defaultColor;
 }
@@ -164,6 +168,7 @@ function getCellTintForKind(
   if (kind === 'literasi') return [240, 249, 255];
   if (kind === 'numerasi') return [245, 243, 255];
   if (kind === 'kokurikulum') return [236, 253, 245];
+  if (kind === 'lain_lain') return [236, 254, 255];
   return null;
 }
 
@@ -195,6 +200,7 @@ function buildSlotCellMeta(
     : undefined;
   const fallbackLabel =
     slot.customLabel ||
+    slot.customActivityName ||
     (slot.slotKind === 'pembentukan_karakter'
       ? 'P. Karakter'
       : slot.slotKind === 'literasi'
@@ -203,6 +209,8 @@ function buildSlotCellMeta(
       ? 'Numerasi'
       : slot.slotKind === 'kokurikulum'
       ? 'Kokurikulum'
+      : slot.slotKind === 'lain_lain'
+      ? 'Lain-lain'
       : 'SUB');
   const subjectText = subj?.code || subj?.name || fallbackLabel;
 
@@ -245,6 +253,7 @@ function buildSlotCellMeta(
     isCoTeach,
     coT1: isCoTeach ? tCodes[0] : undefined,
     coT2: isCoTeach ? tCodes.slice(1).join('/') : undefined,
+    coTeachers: isCoTeach ? tCodes : undefined,
     locked: slot.locked,
   };
 }
@@ -277,7 +286,17 @@ function drawSlotCellInPDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
     doc.setTextColor(146, 64, 14);
-    doc.text('REHAT', x + w / 2, y + h / 2 + 1, { align: 'center' });
+    if (meta.rehatTimeText) {
+      doc.text('REHAT', x + w / 2, y + h / 2 - 0.3, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5);
+      doc.text(meta.rehatTimeText, x + w / 2, y + h / 2 + 2.8, {
+        align: 'center',
+        maxWidth: w - 1,
+      });
+    } else {
+      doc.text('REHAT', x + w / 2, y + h / 2 + 1, { align: 'center' });
+    }
     return;
   }
 
@@ -348,6 +367,44 @@ function drawSlotCellInPDF(
     doc.text(meta.subjectText, centerX, y + h / 2 + 1.2, {
       align: 'center',
       maxWidth: w - 2,
+    });
+    return;
+  }
+
+  if (meta.isCoTeach && meta.coTeachers && meta.coTeachers.length > 2) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(meta.subjectText, centerX, y + 4.1, {
+      align: 'center',
+      maxWidth: w - 2,
+    });
+
+    const boxX = x + 1.1;
+    const boxY = y + 5.2;
+    const boxW = Math.max(4, w - 2.2);
+    const boxH = Math.max(5.5, h - 6.3);
+
+    doc.setFillColor(238, 242, 255);
+    doc.rect(boxX, boxY, boxW, boxH, 'F');
+    doc.setDrawColor(165, 180, 252);
+    doc.rect(boxX, boxY, boxW, boxH, 'S');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(meta.coTeachers.length > 4 ? 4.6 : 5.1);
+    doc.setTextColor(30, 27, 75);
+    const wrapped = doc.splitTextToSize(
+      meta.coTeachers.join(' / '),
+      Math.max(3, boxW - 1.6)
+    ) as string[];
+    const lineH = meta.coTeachers.length > 4 ? 1.8 : 2.1;
+    const totalTextH = wrapped.length * lineH;
+    const startTextY = boxY + Math.max(2.1, (boxH - totalTextH) / 2 + 1.5);
+    wrapped.slice(0, 3).forEach((line, idx) => {
+      doc.text(line, boxX + boxW / 2, startTextY + idx * lineH, {
+        align: 'center',
+        maxWidth: boxW - 1.4,
+      });
     });
     return;
   }
@@ -465,6 +522,7 @@ function formatSlotTextForGrid(
     if (kind === 'literasi') return 'Literasi';
     if (kind === 'numerasi') return 'Numerasi';
     if (kind === 'kokurikulum') return 'Kokurikulum';
+    if (kind === 'lain_lain') return 'Lain-lain';
     return '-';
   }
 
@@ -475,6 +533,7 @@ function formatSlotTextForGrid(
   const subj = slot.subjectId ? subjectMap.get(slot.subjectId) : undefined;
   const fallbackLabel =
     slot.customLabel ||
+    slot.customActivityName ||
     (slot.slotKind === 'pembentukan_karakter'
       ? 'P. Karakter'
       : slot.slotKind === 'literasi'
@@ -483,6 +542,8 @@ function formatSlotTextForGrid(
       ? 'Numerasi'
       : slot.slotKind === 'kokurikulum'
       ? 'Kokurikulum'
+      : slot.slotKind === 'lain_lain'
+      ? 'Lain-lain'
       : 'SUB');
 
   const mergedSubj = slot.mergedSubjectId
@@ -564,6 +625,15 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
       group.track === 'KP27' ? [67, 56, 202] : [29, 78, 216];
     const firstColW = 24;
     const periodColStyles = buildCompactPeriodWidths(periods, firstColW, 277);
+    const classPeriodsMap = new Map(
+      group.classes.map((cls) => [cls.id, computeClassPeriodTimes(settings, cls)])
+    );
+    const hasSpecialRecessInGroup = Boolean(
+      settings.specialRecess?.enabled &&
+        group.classes.some((cls) =>
+          settings.specialRecess?.groups.some((g) => g.classIds.includes(cls.id))
+        )
+    );
 
     days.forEach((dayName, dayIndex) => {
       if (!isFirstPage) doc.addPage();
@@ -595,7 +665,13 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
         const hasExplicitLocks = Boolean(
           p.lockedSubjectByDay && Object.keys(p.lockedSubjectByDay).length > 0
         );
-        return p.kind === 'rehat'
+        const allGroupRehat = hasSpecialRecessInGroup
+          ? group.classes.every(
+              (cls) =>
+                classPeriodsMap.get(cls.id)?.[p.periodIndex]?.kind === 'rehat'
+            )
+          : p.kind === 'rehat';
+        return allGroupRehat
           ? 'rehat'
           : dayRule
           ? dayRule.kind
@@ -609,6 +685,8 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
           ? dayIndex === defaultKokoDay
             ? 'kokurikulum'
             : 'pdp'
+          : p.kind === 'rehat'
+          ? 'pdp'
           : p.kind;
       });
 
@@ -626,9 +704,23 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
       const bodyRows = group.classes.map((cls) => {
         const rowMeta: SlotCellMeta[] = [];
         const row: string[] = [`${cls.name}\n${cls.defaultCurriculum}`];
+        const clsPeriods = classPeriodsMap.get(cls.id) ?? periods;
         for (const p of periods) {
-          if (p.periodIndex >= dayLimit) {
+          const clsP = clsPeriods[p.periodIndex] ?? p;
+          if (clsP.periodIndex >= dayLimit) {
             rowMeta.push({ type: 'early', subjectText: '', teacherText: '' });
+            row.push('');
+            continue;
+          }
+          if (clsP.kind === 'rehat') {
+            rowMeta.push({
+              type: 'rehat',
+              subjectText: 'REHAT',
+              teacherText: '',
+              rehatTimeText: hasSpecialRecessInGroup
+                ? `${clsP.start}-${clsP.end}`
+                : undefined,
+            });
             row.push('');
             continue;
           }
@@ -636,10 +728,10 @@ export function exportMasterTimetablePDF(ctx: ExportContext): void {
             (s) =>
               s.classId === cls.id &&
               s.dayIndex === dayIndex &&
-              s.periodIndex === p.periodIndex
+              s.periodIndex === clsP.periodIndex
           );
           rowMeta.push(
-            buildSlotCellMeta(slot, p.kind, subjectMap, teacherMap)
+            buildSlotCellMeta(slot, clsP.kind, subjectMap, teacherMap)
           );
           row.push('');
         }
@@ -744,7 +836,7 @@ export function exportClassTimetablePDF(
   targetClasses.forEach((cls, idx) => {
     if (idx > 0) doc.addPage();
     const track = getTrackForCurriculum(cls.defaultCurriculum);
-    const allPeriods = computeTrackPeriodTimes(settings, track);
+    const allPeriods = computeClassPeriodTimes(settings, cls);
     const excludedSet = new Set(excludedPeriodsByClass?.[cls.id] ?? []);
     const filteredPeriods = allPeriods.filter(
       (p) => !excludedSet.has(p.periodIndex)
@@ -970,23 +1062,40 @@ export function exportClassTimetablePDF(
             return;
           }
 
+          // Teacher abbreviation(s) at bottom-left (wrap cleanly when >2 co-teaching teachers)
+          let teacherLines: string[] = [];
+          if (meta.teacherText && meta.slotKind !== 'perhimpunan') {
+            const teacherDisplay = meta.teacherText.replace(/\//g, ' / ').toUpperCase();
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.2);
+            teacherLines = doc.splitTextToSize(
+              teacherDisplay,
+              Math.max(4, w - 2)
+            ) as string[];
+          }
+
           // Subject code centered and bold (Image 3 style)
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(10.5);
           doc.setTextColor(0, 0, 0);
-          doc.text(meta.subjectText.toUpperCase(), x + w / 2, y + h / 2 + 0.5, {
+          const subjY =
+            teacherLines.length > 1 ? y + h / 2 - 1.2 : y + h / 2 + 0.5;
+          doc.text(meta.subjectText.toUpperCase(), x + w / 2, subjY, {
             align: 'center',
             maxWidth: w - 2,
           });
 
-          // Teacher abbreviation(s) at bottom-left
-          if (meta.teacherText && meta.slotKind !== 'perhimpunan') {
-            const teacherDisplay = meta.teacherText.replace(/\//g, ' / ').toUpperCase();
+          if (teacherLines.length > 0) {
             doc.setFont('helvetica', 'normal');
-            doc.setFontSize(5.5);
+            doc.setFontSize(teacherLines.length > 1 ? 4.8 : 5.5);
             doc.setTextColor(0, 0, 0);
-            doc.text(teacherDisplay, x + 1, y + h - 1.5, {
-              maxWidth: w - 2,
+            const shownLines = teacherLines.slice(0, 2);
+            const lineStep = 2.0;
+            const firstLineY = y + h - 1.4 - (shownLines.length - 1) * lineStep;
+            shownLines.forEach((line, idx) => {
+              doc.text(line, x + 1, firstLineY + idx * lineStep, {
+                maxWidth: w - 2,
+              });
             });
           }
         }
@@ -1493,20 +1602,30 @@ export function exportTimetableExcel(ctx: ExportContext): void {
     days.forEach((dayName, dayIndex) => {
       const dayLimit = getMaxSlotsForDay(settings, 'KP27', dayIndex);
       kp27Classes.forEach((cls) => {
+        const clsPeriods = computeClassPeriodTimes(settings, cls);
         const row: (string | number)[] = [dayName, cls.name, cls.defaultCurriculum];
         kp27Periods.forEach((p) => {
-          if (p.periodIndex >= dayLimit) {
+          const clsP = clsPeriods[p.periodIndex] ?? p;
+          if (clsP.periodIndex >= dayLimit) {
             row.push('PULANG AWAL');
+            return;
+          }
+          if (clsP.kind === 'rehat') {
+            row.push(
+              settings.specialRecess?.enabled
+                ? `REHAT (${clsP.start}-${clsP.end})`
+                : 'REHAT'
+            );
             return;
           }
           const slot = timetable.find(
             (s) =>
               s.classId === cls.id &&
               s.dayIndex === dayIndex &&
-              s.periodIndex === p.periodIndex
+              s.periodIndex === clsP.periodIndex
           );
           row.push(
-            formatSlotTextForGrid(slot, p.kind, subjectMap, teacherMap).replace(
+            formatSlotTextForGrid(slot, clsP.kind, subjectMap, teacherMap).replace(
               /\n/g,
               ' '
             )
@@ -1539,20 +1658,30 @@ export function exportTimetableExcel(ctx: ExportContext): void {
     days.forEach((dayName, dayIndex) => {
       const dayLimit = getMaxSlotsForDay(settings, 'KSSR_KSSM', dayIndex);
       kssrClasses.forEach((cls) => {
+        const clsPeriods = computeClassPeriodTimes(settings, cls);
         const row: (string | number)[] = [dayName, cls.name, cls.defaultCurriculum];
         kssrPeriods.forEach((p) => {
-          if (p.periodIndex >= dayLimit) {
+          const clsP = clsPeriods[p.periodIndex] ?? p;
+          if (clsP.periodIndex >= dayLimit) {
             row.push('PULANG AWAL');
+            return;
+          }
+          if (clsP.kind === 'rehat') {
+            row.push(
+              settings.specialRecess?.enabled
+                ? `REHAT (${clsP.start}-${clsP.end})`
+                : 'REHAT'
+            );
             return;
           }
           const slot = timetable.find(
             (s) =>
               s.classId === cls.id &&
               s.dayIndex === dayIndex &&
-              s.periodIndex === p.periodIndex
+              s.periodIndex === clsP.periodIndex
           );
           row.push(
-            formatSlotTextForGrid(slot, p.kind, subjectMap, teacherMap).replace(
+            formatSlotTextForGrid(slot, clsP.kind, subjectMap, teacherMap).replace(
               /\n/g,
               ' '
             )
@@ -1577,7 +1706,7 @@ export function exportTimetableExcel(ctx: ExportContext): void {
 
   classes.forEach((cls) => {
     const track = getTrackForCurriculum(cls.defaultCurriculum);
-    const periods = track === 'KP27' ? kp27Periods : kssrPeriods;
+    const periods = computeClassPeriodTimes(settings, cls);
     classRows.push([`KELAS: ${cls.name} (${cls.defaultCurriculum})`]);
     classRows.push([
       'Hari',

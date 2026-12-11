@@ -74,6 +74,7 @@ const SYNC_TEACHER_SLOT_KINDS = new Set<SlotKind>([
   'pembentukan_karakter',
   'literasi',
   'numerasi',
+  'lain_lain',
 ]);
 
 function arraysEqual(a?: string[], b?: string[]): boolean {
@@ -424,6 +425,50 @@ export default function App() {
               );
             }
           });
+
+          // Live-sync customShortCode / customName on existing Lain-lain slots
+          if (nextSlot.kind === 'lain_lain') {
+            const nextShort = (
+              nextSlot.customShortCode ||
+              nextSlot.customName ||
+              'Lain-lain'
+            ).trim();
+            const nextName = (nextSlot.customName || nextShort).trim();
+            nextTimetable = nextTimetable.map((slot) => {
+              const cls = classMap.get(slot.classId);
+              const slotTrack = getTrackForCurriculum(
+                cls?.defaultCurriculum ?? slot.curriculum
+              );
+              if (
+                slotTrack !== track ||
+                slot.periodIndex !== pIdx ||
+                slot.slotKind !== 'lain_lain'
+              ) {
+                return slot;
+              }
+              const rule =
+                nextSlot.lockedSubjectByDay?.[slot.dayIndex] ??
+                nextSlot.lockedSubjectByDay?.[-1];
+              const targetShort = (
+                rule?.customShortCode ||
+                rule?.customName ||
+                nextShort
+              ).trim();
+              const targetName = (rule?.customName || nextName).trim();
+              if (
+                slot.customLabel === targetShort &&
+                slot.customActivityName === targetName
+              ) {
+                return slot;
+              }
+              changed = true;
+              return {
+                ...slot,
+                customLabel: targetShort,
+                customActivityName: targetName,
+              };
+            });
+          }
         });
       });
 
@@ -491,7 +536,8 @@ export default function App() {
             s.slotKind === 'pembentukan_karakter' ||
             s.slotKind === 'kokurikulum' ||
             s.slotKind === 'literasi' ||
-            s.slotKind === 'numerasi'
+            s.slotKind === 'numerasi' ||
+            s.slotKind === 'lain_lain'
         );
 
       return {

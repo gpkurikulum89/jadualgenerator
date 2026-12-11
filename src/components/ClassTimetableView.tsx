@@ -10,6 +10,7 @@ import {
 } from '../types/timetable';
 import {
   PeriodTimeInfo,
+  computeClassPeriodTimes,
   computeTrackPeriodTimes,
   getDayNames,
   getMaxSlotsForDay,
@@ -141,7 +142,9 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
   const track = selectedClass
     ? getTrackForCurriculum(selectedClass.defaultCurriculum)
     : 'KSSR_KSSM';
-  const periods = computeTrackPeriodTimes(settings, track);
+  const periods = selectedClass
+    ? computeClassPeriodTimes(settings, selectedClass)
+    : computeTrackPeriodTimes(settings, track);
   const classSlots = timetable.filter((s) => s.classId === selectedClassId);
   const classSlotIdSet = new Set(classSlots.map((s) => s.id));
   const classClashes = clashes.filter((c) => classSlotIdSet.has(c.slotId));
@@ -825,6 +828,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                             const isNum = slot?.slotKind === 'numerasi';
                             const isKoko =
                               slot?.slotKind === 'kokurikulum';
+                            const isLain = slot?.slotKind === 'lain_lain';
                             const isMergedCard = Boolean(slot && mergedSubj);
                             const isCoTeachCard =
                               !isMergedCard &&
@@ -919,6 +923,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     ? 'bg-violet-50/70 dark:bg-violet-950/40 hover:bg-violet-100/60'
                                     : isKoko
                                     ? 'bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/60'
+                                    : isLain
+                                    ? 'bg-cyan-50/70 dark:bg-cyan-950/40 hover:bg-cyan-100/60'
                                     : isMergedCard || isCoTeachCard
                                     ? 'bg-indigo-50/30 dark:bg-indigo-950/30 hover:bg-indigo-50/60'
                                     : 'hover:bg-blue-50/40 dark:hover:bg-slate-800/50'
@@ -1019,7 +1025,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
 
                                     {isMergedCard && mergedSubj ? (
                                       <div
-                                        className="relative h-12 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80"
+                                        className="relative min-h-12 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80"
                                         title={`${subj?.name || slot.customLabel || ''} (${
                                           primaryTeachers.map((t) => t.name).join(' + ') || '-'
                                         }) / ${mergedSubj.name} (${
@@ -1050,8 +1056,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                             vectorEffect="non-scaling-stroke"
                                           />
                                         </svg>
-                                        <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 leading-tight">
-                                          <div className="flex flex-col items-start max-w-[82%] text-sky-950">
+                                        <div className="relative z-10 min-h-12 flex flex-col justify-between gap-1 px-1 py-0.5 leading-tight">
+                                          <div className="flex flex-col items-start max-w-[85%] text-sky-950">
                                             <div className="flex items-center gap-0.5">
                                               {subj && (
                                                 <CuteSubjectIcon
@@ -1068,13 +1074,13 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                                   : slot.customLabel || 'SUB 1'}
                                               </span>
                                             </div>
-                                            <span className="text-[9px] font-mono-tabular font-semibold truncate text-sky-900/90">
+                                            <span className="text-[9px] font-mono-tabular font-semibold break-words leading-tight text-sky-900/90">
                                               {primaryTCodes.length > 0
                                                 ? primaryTCodes.join('/')
                                                 : 'Belum tag'}
                                             </span>
                                           </div>
-                                          <div className="flex flex-col items-end max-w-[82%] self-end text-indigo-950">
+                                          <div className="flex flex-col items-end max-w-[85%] self-end text-indigo-950">
                                             <div className="flex items-center gap-0.5">
                                               <span className="font-extrabold text-[11px] leading-none truncate">
                                                 {mergedSubj.code || mergedSubj.name}
@@ -1089,7 +1095,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                                 size={10}
                                               />
                                             </div>
-                                            <span className="text-[9px] font-mono-tabular font-semibold truncate text-indigo-900/90">
+                                            <span className="text-[9px] font-mono-tabular font-semibold break-words text-right leading-tight text-indigo-900/90">
                                               {mergedTCodes.length > 0
                                                 ? mergedTCodes.join('/')
                                                 : 'Belum tag'}
@@ -1114,7 +1120,9 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                             title={
                                               isPerhimpunan
                                                 ? 'Perhimpunan (PER)'
-                                                : subj?.name || slot.customLabel
+                                                : subj?.name ||
+                                                  slot.customActivityName ||
+                                                  slot.customLabel
                                             }
                                           >
                                             {subj
@@ -1126,72 +1134,104 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                         </div>
 
                                         {isPerhimpunan ? null : isCoTeachCard ? (
-                                          <div
-                                            className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
-                                            title={slotTeachers
-                                              .map((t) => t.name)
-                                              .join(' + ')}
-                                          >
-                                            <svg
-                                              viewBox="0 0 100 100"
-                                              preserveAspectRatio="none"
-                                              className="absolute inset-0 w-full h-full pointer-events-none"
-                                              aria-hidden="true"
+                                          slotTeachers.length > 2 ? (
+                                            <div
+                                              className="mt-1 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80 bg-gradient-to-br from-sky-50 via-indigo-50/80 to-violet-50 dark:from-indigo-950/60 dark:via-slate-900/80 dark:to-violet-950/50 px-1 py-1"
+                                              title={slotTeachers
+                                                .map((t) => t.name)
+                                                .join(' + ')}
                                             >
-                                              <polygon
-                                                points="0,0 100,0 0,100"
-                                                fill="#E0F2FE"
-                                              />
-                                              <polygon
-                                                points="100,0 100,100 0,100"
-                                                fill="#EDE9FE"
-                                              />
-                                              <line
-                                                x1="0"
-                                                y1="100"
-                                                x2="100"
-                                                y2="0"
-                                                stroke="#6366F1"
-                                                strokeWidth="2"
-                                                vectorEffect="non-scaling-stroke"
-                                              />
-                                            </svg>
-                                            <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
-                                              <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
-                                                <span
-                                                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                                                  style={{
-                                                    backgroundColor:
-                                                      slotTeachers[0].avatarColor,
-                                                  }}
-                                                />
-                                                <span className="truncate font-mono-tabular">
-                                                  {slotTeachers[0].code ||
-                                                    slotTeachers[0].name.split(' ')[0]}
+                                              <div className="flex items-center justify-between gap-1 px-0.5 pb-0.5 mb-0.5 border-b border-indigo-200/70 dark:border-indigo-700/60">
+                                                <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300 leading-none">
+                                                  <Users className="w-2.5 h-2.5 shrink-0" />
+                                                  Co-Teach
+                                                </span>
+                                                <span className="text-[8px] font-mono-tabular font-bold text-indigo-700 dark:text-indigo-300 leading-none">
+                                                  {slotTeachers.length} guru
                                                 </span>
                                               </div>
-                                              <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
-                                                <span className="truncate font-mono-tabular">
-                                                  {slotTeachers
-                                                    .slice(1)
-                                                    .map(
-                                                      (t) =>
-                                                        t.code ||
-                                                        t.name.split(' ')[0]
-                                                    )
-                                                    .join('/')}
-                                                </span>
-                                                <span
-                                                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                                                  style={{
-                                                    backgroundColor:
-                                                      slotTeachers[1].avatarColor,
-                                                  }}
-                                                />
+                                              <div className="grid grid-cols-2 gap-0.5">
+                                                {slotTeachers.map((t) => (
+                                                  <div
+                                                    key={t.id}
+                                                    className="flex items-center gap-1 min-w-0 rounded-xs bg-white/80 dark:bg-slate-800/80 px-1 py-0.5"
+                                                    title={t.name}
+                                                  >
+                                                    <span
+                                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                      style={{
+                                                        backgroundColor: t.avatarColor,
+                                                      }}
+                                                    />
+                                                    <span className="truncate font-mono-tabular text-[9px] font-bold text-slate-900 dark:text-slate-100 leading-none">
+                                                      {t.code || t.name.split(' ')[0]}
+                                                    </span>
+                                                  </div>
+                                                ))}
                                               </div>
                                             </div>
-                                          </div>
-                                        ) : isKoko && tCodes.length === 0 ? null : (
+                                          ) : (
+                                            <div
+                                              className="mt-1 relative h-8 rounded overflow-hidden border border-indigo-200/90"
+                                              title={slotTeachers
+                                                .map((t) => t.name)
+                                                .join(' + ')}
+                                            >
+                                              <svg
+                                                viewBox="0 0 100 100"
+                                                preserveAspectRatio="none"
+                                                className="absolute inset-0 w-full h-full pointer-events-none"
+                                                aria-hidden="true"
+                                              >
+                                                <polygon
+                                                  points="0,0 100,0 0,100"
+                                                  fill="#E0F2FE"
+                                                />
+                                                <polygon
+                                                  points="100,0 100,100 0,100"
+                                                  fill="#EDE9FE"
+                                                />
+                                                <line
+                                                  x1="0"
+                                                  y1="100"
+                                                  x2="100"
+                                                  y2="0"
+                                                  stroke="#6366F1"
+                                                  strokeWidth="2"
+                                                  vectorEffect="non-scaling-stroke"
+                                                />
+                                              </svg>
+                                              <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 text-[9.5px] font-bold leading-none">
+                                                <div className="flex items-center gap-0.5 text-blue-950 max-w-[85%]">
+                                                  <span
+                                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                    style={{
+                                                      backgroundColor:
+                                                        slotTeachers[0].avatarColor,
+                                                    }}
+                                                  />
+                                                  <span className="truncate font-mono-tabular">
+                                                    {slotTeachers[0].code ||
+                                                      slotTeachers[0].name.split(' ')[0]}
+                                                  </span>
+                                                </div>
+                                                <div className="flex items-center justify-end gap-0.5 text-indigo-950 max-w-[85%] self-end">
+                                                  <span className="truncate font-mono-tabular">
+                                                    {slotTeachers[1].code ||
+                                                      slotTeachers[1].name.split(' ')[0]}
+                                                  </span>
+                                                  <span
+                                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                    style={{
+                                                      backgroundColor:
+                                                        slotTeachers[1].avatarColor,
+                                                    }}
+                                                  />
+                                                </div>
+                                              </div>
+                                            </div>
+                                          )
+                                        ) : (isKoko || isLain) && tCodes.length === 0 ? null : (
                                           <div
                                             className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-600 dark:text-slate-300 text-center"
                                             title={slotTeachers
@@ -1199,7 +1239,13 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                               .join(' + ')}
                                           >
                                             {tCodes.length > 0 ? (
-                                              <span className="font-mono-tabular font-semibold truncate">
+                                              <span
+                                                className={`font-mono-tabular font-semibold ${
+                                                  tCodes.length > 2
+                                                    ? 'break-words leading-tight'
+                                                    : 'truncate'
+                                                }`}
+                                              >
                                                 {tCodes.join('/')}
                                               </span>
                                             ) : (

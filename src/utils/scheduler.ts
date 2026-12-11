@@ -15,6 +15,7 @@ import {
 } from '../types/timetable';
 import {
   PeriodTimeInfo,
+  computeClassPeriodTimes,
   computeTrackPeriodTimes,
   getCustomPkTimeForSlot,
   getDayNames,
@@ -359,7 +360,12 @@ export function getSlotClockInterval(
   const cls = classMap.get(slot.classId);
   const curr = cls?.defaultCurriculum ?? slot.curriculum;
   const track = getTrackForCurriculum(curr);
-  const periods = track === 'KP27' ? kp27Periods : kssrPeriods;
+  const periods =
+    settings && cls
+      ? computeClassPeriodTimes(settings, cls)
+      : track === 'KP27'
+      ? kp27Periods
+      : kssrPeriods;
   const p = periods[slot.periodIndex];
   if (!p) return null;
   if (settings && slot.slotKind === 'pembentukan_karakter') {
@@ -411,6 +417,10 @@ export function generateSmartTimetable(params: {
     KP27: computeTrackPeriodTimes(settings, 'KP27'),
     KSSR_KSSM: computeTrackPeriodTimes(settings, 'KSSR_KSSM'),
   };
+  const classPeriodsMap = new Map<string, PeriodTimeInfo[]>();
+  for (const cls of classes) {
+    classPeriodsMap.set(cls.id, computeClassPeriodTimes(settings, cls));
+  }
 
   const slots: TimetableSlot[] = [];
   const slotById = new Map<string, TimetableSlot>();
@@ -425,9 +435,11 @@ export function generateSmartTimetable(params: {
     return getTrackForCurriculum(cls?.defaultCurriculum ?? 'KSSR');
   };
 
+  const getPeriodsForClass = (classId: string): PeriodTimeInfo[] =>
+    classPeriodsMap.get(classId) ?? trackPeriods[getTrackForClass(classId)];
+
   const markSlotOccupied = (slot: TimetableSlot) => {
-    const track = getTrackForClass(slot.classId);
-    const pInfo = trackPeriods[track][slot.periodIndex];
+    const pInfo = getPeriodsForClass(slot.classId)[slot.periodIndex];
     if (!pInfo) return;
 
     slots.push(slot);
@@ -485,7 +497,7 @@ export function generateSmartTimetable(params: {
     const track = getTrackForClass(cls.id);
     const dayLimit = getMaxSlotsForDay(settings, track, existing.dayIndex);
     if (existing.periodIndex >= dayLimit) continue;
-    const pInfo = trackPeriods[track][existing.periodIndex];
+    const pInfo = getPeriodsForClass(cls.id)[existing.periodIndex];
     if (!pInfo || pInfo.kind === 'rehat') continue;
 
     if (
@@ -514,7 +526,7 @@ export function generateSmartTimetable(params: {
     const track = getTrackForClass(cls.id);
     const dayLimit = getMaxSlotsForDay(settings, track, existing.dayIndex);
     if (existing.periodIndex >= dayLimit) continue;
-    const pInfo = trackPeriods[track][existing.periodIndex];
+    const pInfo = getPeriodsForClass(cls.id)[existing.periodIndex];
     if (!pInfo || pInfo.kind === 'rehat') continue;
 
     // Avoid duplicate lock at same cell
@@ -594,10 +606,16 @@ export function generateSmartTimetable(params: {
     cls: SchoolClass;
     pInfo: PeriodTimeInfo;
     dayIndex: number;
-    kind: 'pembentukan_karakter' | 'kokurikulum' | 'literasi' | 'numerasi';
+    kind:
+      | 'pembentukan_karakter'
+      | 'kokurikulum'
+      | 'literasi'
+      | 'numerasi'
+      | 'lain_lain';
     mappingId: string;
     subjectId: string;
     customLabel: string;
+    customActivityName?: string;
     pool: string[];
     fromDayRule: boolean;
   }
@@ -611,7 +629,7 @@ export function generateSmartTimetable(params: {
   for (const cls of classes) {
     if (lockedClassIds.has(cls.id)) continue;
     const track = getTrackForClass(cls.id);
-    const pList = trackPeriods[track];
+    const pList = getPeriodsForClass(cls.id);
 
     for (const pInfo of pList) {
       for (let d = 0; d < daysCount; d++) {
@@ -741,6 +759,61 @@ export function generateSmartTimetable(params: {
                 locked: true,
                 slotKind: dayRule.kind,
                 customLabel: specialDefaultLabel,
+              });
+              lockedPreservedCount++;
+            }
+          } else if (dayRule.kind === 'lain_lain') {
+            const shortLabel = (
+              dayRule.customShortCode ||
+              pInfo.customShortCode ||
+              dayRule.customName ||
+              pInfo.customName ||
+              'Lain'
+            ).trim();
+            const fullActivityName = (
+              dayRule.customName ||
+              pInfo.customName ||
+              shortLabel
+            ).trim();
+            const rawPool = (
+              dayRule.teacherIds && dayRule.teacherIds.length > 0
+                ? dayRule.teacherIds
+                : pInfo.defaultTeacherIds ?? []
+            ).filter(Boolean);
+            const effectiveMode: 'agihan' | 'co_teaching' =
+              dayRule.teacherMode ??
+              pInfo.defaultTeacherMode ??
+              'co_teaching';
+            if (effectiveMode === 'agihan' && new Set(rawPool).size >= 2) {
+              rotatingTasks.push({
+                groupKey: `${cls.id}__${pInfo.periodIndex}__lain_lain`,
+                cls,
+                pInfo,
+                dayIndex: d,
+                kind: 'lain_lain',
+                mappingId: '',
+                subjectId: '',
+                customLabel: shortLabel,
+                customActivityName: fullActivityName,
+                pool: rawPool,
+                fromDayRule: true,
+              });
+            } else {
+              const uniqueTeachers = Array.from(new Set(rawPool));
+              markSlotOccupied({
+                id: `lock_lain_lain_${cls.id}_${d}_${pInfo.periodIndex}`,
+                classId: cls.id,
+                dayIndex: d,
+                periodIndex: pInfo.periodIndex,
+                mappingId: '',
+                subjectId: '',
+                teacherIds: uniqueTeachers,
+                curriculum: cls.defaultCurriculum,
+                isCoTeaching: uniqueTeachers.length >= 2,
+                locked: true,
+                slotKind: 'lain_lain',
+                customLabel: shortLabel,
+                customActivityName: fullActivityName,
               });
               lockedPreservedCount++;
             }
@@ -891,6 +964,52 @@ export function generateSmartTimetable(params: {
                 customLabel: specialDefaultLabel,
               });
             }
+          } else if (pInfo.kind === 'lain_lain') {
+            const shortLabel = (
+              pInfo.customShortCode ||
+              pInfo.customName ||
+              pInfo.slotLabel ||
+              'Lain'
+            ).trim();
+            const fullActivityName = (
+              pInfo.customName ||
+              shortLabel
+            ).trim();
+            const rawPool = (pInfo.defaultTeacherIds ?? []).filter(Boolean);
+            const effectiveMode: 'agihan' | 'co_teaching' =
+              pInfo.defaultTeacherMode ?? 'co_teaching';
+            if (effectiveMode === 'agihan' && new Set(rawPool).size >= 2) {
+              rotatingTasks.push({
+                groupKey: `${cls.id}__${pInfo.periodIndex}__lain_lain`,
+                cls,
+                pInfo,
+                dayIndex: d,
+                kind: 'lain_lain',
+                mappingId: '',
+                subjectId: '',
+                customLabel: shortLabel,
+                customActivityName: fullActivityName,
+                pool: rawPool,
+                fromDayRule: false,
+              });
+            } else {
+              const uniqueTeachers = Array.from(new Set(rawPool));
+              markSlotOccupied({
+                id: `tpl_lain_lain_${cls.id}_${d}_${pInfo.periodIndex}`,
+                classId: cls.id,
+                dayIndex: d,
+                periodIndex: pInfo.periodIndex,
+                mappingId: '',
+                subjectId: '',
+                teacherIds: uniqueTeachers,
+                curriculum: cls.defaultCurriculum,
+                isCoTeaching: uniqueTeachers.length >= 2,
+                locked: true,
+                slotKind: 'lain_lain',
+                customLabel: shortLabel,
+                customActivityName: fullActivityName,
+              });
+            }
           }
         }
       }
@@ -1035,6 +1154,9 @@ export function generateSmartTimetable(params: {
         locked: true,
         slotKind: task.kind,
         customLabel: task.customLabel,
+        ...(task.customActivityName
+          ? { customActivityName: task.customActivityName }
+          : {}),
       });
 
       rotatingGroupBySlotId.set(slotId, task.groupKey);
@@ -1210,7 +1332,7 @@ export function generateSmartTimetable(params: {
     day: number,
     periodIdx: number
   ): boolean => {
-    const pList = trackPeriods[block.track];
+    const pList = getPeriodsForClass(block.classId);
     const dayLimit = getMaxSlotsForDay(settings, block.track, day);
     if (periodIdx + block.length > Math.min(pList.length, dayLimit)) {
       return false;
@@ -1243,7 +1365,7 @@ export function generateSmartTimetable(params: {
     periodIdx: number
   ): number => {
     let score = 1000;
-    const pList = trackPeriods[block.track];
+    const pList = getPeriodsForClass(block.classId);
     const cOcc = classOccupied.get(block.classId);
 
     // 1. Spread same subject across different days
@@ -1311,7 +1433,7 @@ export function generateSmartTimetable(params: {
   const findBestPlacement = (
     block: TeachingBlock
   ): { day: number; period: number; score: number } | null => {
-    const pList = trackPeriods[block.track];
+    const pList = getPeriodsForClass(block.classId);
     let best: { day: number; period: number; score: number } | null = null;
     for (let d = 0; d < daysCount; d++) {
       for (let p = 0; p < pList.length; p++) {
@@ -1371,7 +1493,7 @@ export function generateSmartTimetable(params: {
   const stillUnplaced: TeachingBlock[] = [];
   for (const block of unplacedBlocks) {
     let placedViaSwap = false;
-    const pList = trackPeriods[block.track];
+    const pList = getPeriodsForClass(block.classId);
     const cOcc = classOccupied.get(block.classId);
 
     outer: for (let d = 0; d < daysCount; d++) {
@@ -1412,8 +1534,8 @@ export function generateSmartTimetable(params: {
           if (rotGroup && blockerSlot.teacherIds.length === 1) {
             const partnerSlotIds = rotatingSlotsByGroup.get(rotGroup) ?? [];
             const blockerTeacherId = blockerSlot.teacherIds[0];
-            const blockerTrack = getTrackForClass(blockerSlot.classId);
-            const blockerPInfo = trackPeriods[blockerTrack][blockerSlot.periodIndex];
+            const blockerPInfo =
+              getPeriodsForClass(blockerSlot.classId)[blockerSlot.periodIndex];
 
             let swapped = false;
             if (blockerPInfo) {
@@ -1423,7 +1545,8 @@ export function generateSmartTimetable(params: {
                 if (!partnerSlot || partnerSlot.teacherIds.length !== 1) continue;
                 const partnerTeacherId = partnerSlot.teacherIds[0];
                 if (partnerTeacherId === blockerTeacherId) continue;
-                const partnerPInfo = trackPeriods[blockerTrack][partnerSlot.periodIndex];
+                const partnerPInfo =
+                  getPeriodsForClass(partnerSlot.classId)[partnerSlot.periodIndex];
                 if (!partnerPInfo) continue;
 
                 // Temporarily swap teacherIds between blockerSlot and partnerSlot
@@ -1529,7 +1652,7 @@ export function generateSmartTimetable(params: {
       existing.remainingPeriods += b.length;
     } else {
       const cLoad = classLoad.get(b.classId) ?? 0;
-      const availablePdpPerDay = trackPeriods[b.track].filter(
+      const availablePdpPerDay = getPeriodsForClass(b.classId).filter(
         (p) => p.kind === 'pdp'
       ).length;
       const totalAvailable = daysCount * availablePdpPerDay;

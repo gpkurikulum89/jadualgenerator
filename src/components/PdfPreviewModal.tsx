@@ -12,6 +12,7 @@ import {
 import {
   buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
+  computeClassPeriodTimes,
   computeTrackPeriodTimes,
   getDayNames,
   getDefaultKokurikulumDayIndex,
@@ -253,11 +254,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       ? currentPage.cls
       : previewClassesForFilter[0] ?? null);
 
-  const activeFilterTrack = activeFilterClass
-    ? getTrackForCurriculum(activeFilterClass.defaultCurriculum)
-    : 'KSSR_KSSM';
   const activeFilterAllPeriods = activeFilterClass
-    ? computeTrackPeriodTimes(settings, activeFilterTrack)
+    ? computeClassPeriodTimes(settings, activeFilterClass)
     : [];
   const activeFilterExcludedSet = new Set(
     activeFilterClass ? excludedPeriodsByClass[activeFilterClass.id] ?? [] : []
@@ -639,7 +637,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             (() => {
               const cls = currentPage.cls;
               const track = getTrackForCurriculum(cls.defaultCurriculum);
-              const allPeriods = computeTrackPeriodTimes(settings, track);
+              const allPeriods = computeClassPeriodTimes(settings, cls);
               const excludedSet = new Set(
                 excludedPeriodsByClass[cls.id] ?? []
               );
@@ -829,22 +827,34 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                         />
                                       </svg>
                                       <div className="relative z-10 h-full flex flex-col justify-between p-1">
-                                        <div className="text-left max-w-[75%]">
+                                        <div className="text-left max-w-[78%]">
                                           <div className="font-extrabold text-[11px] uppercase leading-tight truncate">
                                             {subjCode}
                                           </div>
                                           {pTCodes && (
-                                            <div className="text-[8px] font-medium uppercase leading-none truncate">
+                                            <div
+                                              className={`text-[8px] font-medium uppercase ${
+                                                primaryIds.length > 2
+                                                  ? 'leading-tight break-words'
+                                                  : 'leading-none truncate'
+                                              }`}
+                                            >
                                               {pTCodes}
                                             </div>
                                           )}
                                         </div>
-                                        <div className="text-right max-w-[75%] self-end">
+                                        <div className="text-right max-w-[78%] self-end">
                                           <div className="font-extrabold text-[11px] uppercase leading-tight truncate">
                                             {mergedCode}
                                           </div>
                                           {mTCodes && (
-                                            <div className="text-[8px] font-medium uppercase leading-none truncate">
+                                            <div
+                                              className={`text-[8px] font-medium uppercase ${
+                                                mergedIds.length > 2
+                                                  ? 'leading-tight break-words'
+                                                  : 'leading-none truncate'
+                                              }`}
+                                            >
                                               {mTCodes}
                                             </div>
                                           )}
@@ -855,6 +865,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 }
 
                                 const tCodes = mapTeacherCodes(slot.teacherIds);
+                                const isMultiCoTeach = slot.teacherIds.length > 2;
 
                                 return (
                                   <td
@@ -865,9 +876,17 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       <span className="font-extrabold text-sm uppercase leading-tight">
                                         {subjCode}
                                       </span>
+                                      {tCodes &&
+                                        slot.slotKind !== 'perhimpunan' &&
+                                        isMultiCoTeach && (
+                                          <div className="mt-0.5 text-[7.5px] font-semibold uppercase leading-tight text-center break-words w-full px-0.5">
+                                            {tCodes}
+                                          </div>
+                                        )}
                                     </div>
                                     {tCodes &&
-                                      slot.slotKind !== 'perhimpunan' && (
+                                      slot.slotKind !== 'perhimpunan' &&
+                                      !isMultiCoTeach && (
                                         <div className="absolute bottom-0.5 left-1 text-[8.5px] font-medium uppercase leading-none truncate max-w-[92%]">
                                           {tCodes}
                                         </div>
@@ -1324,6 +1343,20 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 currentPage.track,
                 currentPage.dayIndex
               );
+              const classPeriodsMap = new Map(
+                currentPage.classes.map((c) => [
+                  c.id,
+                  computeClassPeriodTimes(settings, c),
+                ])
+              );
+              const hasSpecialRecessInGroup = Boolean(
+                settings.specialRecess?.enabled &&
+                  currentPage.classes.some((c) =>
+                    settings.specialRecess?.groups.some((g) =>
+                      g.classIds.includes(c.id)
+                    )
+                  )
+              );
 
               return (
                 <div className="print-paper bg-white text-slate-900 mx-auto max-w-[1060px] p-6 shadow-lg border border-slate-300 rounded-xs">
@@ -1368,8 +1401,15 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                               p.lockedSubjectByDay &&
                                 Object.keys(p.lockedSubjectByDay).length > 0
                             );
+                            const allGroupRehat = hasSpecialRecessInGroup
+                              ? currentPage.classes.every(
+                                  (c) =>
+                                    classPeriodsMap.get(c.id)?.[p.periodIndex]
+                                      ?.kind === 'rehat'
+                                )
+                              : p.kind === 'rehat';
                             const kind =
-                              p.kind === 'rehat'
+                              allGroupRehat
                                 ? 'rehat'
                                 : dayRule
                                 ? dayRule.kind
@@ -1383,6 +1423,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 ? currentPage.dayIndex === defaultKokoDay
                                   ? 'kokurikulum'
                                   : 'pdp'
+                                : p.kind === 'rehat'
+                                ? 'pdp'
                                 : p.kind;
                             const hdrCls =
                               kind === 'rehat'
@@ -1395,6 +1437,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 ? 'bg-violet-700'
                                 : kind === 'kokurikulum'
                                 ? 'bg-emerald-700'
+                                : kind === 'lain_lain'
+                                ? 'bg-cyan-700'
                                 : kind === 'perhimpunan'
                                 ? 'bg-teal-700'
                                 : '';
@@ -1417,7 +1461,10 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {currentPage.classes.map((cls) => (
+                        {currentPage.classes.map((cls) => {
+                          const clsPeriods =
+                            classPeriodsMap.get(cls.id) ?? periods;
+                          return (
                           <tr key={cls.id}>
                             <td className="border border-slate-300 px-2 py-2 text-left font-bold bg-slate-50">
                               <div>{cls.name}</div>
@@ -1426,7 +1473,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                               </div>
                             </td>
                             {periods.map((p) => {
-                              if (p.periodIndex >= dayLimit) {
+                              const clsP = clsPeriods[p.periodIndex] ?? p;
+                              if (clsP.periodIndex >= dayLimit) {
                                 return (
                                   <td
                                     key={p.id}
@@ -1436,13 +1484,18 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                   </td>
                                 );
                               }
-                              if (p.kind === 'rehat') {
+                              if (clsP.kind === 'rehat') {
                                 return (
                                   <td
                                     key={p.id}
-                                    className="border border-slate-300 bg-amber-50 text-[10px] font-bold text-amber-800"
+                                    className="border border-slate-300 bg-amber-50 text-[10px] font-bold text-amber-800 px-0.5"
                                   >
-                                    REHAT
+                                    <div>REHAT</div>
+                                    {hasSpecialRecessInGroup && (
+                                      <div className="text-[8px] font-normal text-amber-700 whitespace-nowrap">
+                                        {clsP.start}-{clsP.end}
+                                      </div>
+                                    )}
                                   </td>
                                 );
                               }
@@ -1524,19 +1577,31 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                         />
                                       </svg>
                                       <div className="relative z-10 h-full flex flex-col justify-between px-1 py-0.5 leading-none">
-                                        <div className="text-left max-w-[78%] text-sky-950">
+                                        <div className="text-left max-w-[82%] text-sky-950">
                                           <div className="font-extrabold text-[9.5px] truncate">
                                             {code}
                                           </div>
-                                          <div className="text-[7.5px] text-sky-900 truncate">
+                                          <div
+                                            className={`text-[7.5px] text-sky-900 ${
+                                              primaryIds.length > 2
+                                                ? 'leading-tight break-words'
+                                                : 'truncate'
+                                            }`}
+                                          >
                                             {pTCodes || '-'}
                                           </div>
                                         </div>
-                                        <div className="text-right max-w-[78%] self-end text-indigo-950">
+                                        <div className="text-right max-w-[82%] self-end text-indigo-950">
                                           <div className="font-extrabold text-[9.5px] truncate">
                                             {mergedSubj.code || mergedSubj.name}
                                           </div>
-                                          <div className="text-[7.5px] text-indigo-900 truncate">
+                                          <div
+                                            className={`text-[7.5px] text-indigo-900 ${
+                                              mergedIds.length > 2
+                                                ? 'leading-tight break-words'
+                                                : 'truncate'
+                                            }`}
+                                          >
                                             {mTCodes || '-'}
                                           </div>
                                         </div>
@@ -1556,7 +1621,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                     {code}
                                   </div>
                                   {tCodes && (
-                                    <div className="text-[9px] text-slate-600">
+                                    <div
+                                      className={`text-slate-600 ${
+                                        slot.teacherIds.length > 2
+                                          ? 'text-[8px] leading-tight break-words'
+                                          : 'text-[9px]'
+                                      }`}
+                                    >
                                       {tCodes}
                                     </div>
                                   )}
@@ -1564,7 +1635,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                               );
                             })}
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1582,6 +1654,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             <div className="print-paper bg-white text-black mx-auto max-w-[1040px] min-h-[710px] p-4 sm:p-5 shadow-lg border border-slate-300 rounded-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
                 {currentPage.slips.map((slip) => {
+                  const matchingSlot = timetable.find(
+                    (s) => s.id === slip.slotId
+                  );
                   const cls = classMap.get(slip.classId);
                   const subj = subjectMap.get(slip.subjectId);
                   const absTeacher = teacherMap.get(slip.absentTeacherId);
@@ -1590,6 +1665,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                     : null;
                   const formattedDate = formatDateDDMMYYYY(currentPage.date);
                   const compactTime = slip.timeLabel.replace(/\s*-\s*/g, '-');
+                  const subjDisplay =
+                    subj?.name ||
+                    subj?.code ||
+                    matchingSlot?.customActivityName ||
+                    matchingSlot?.customLabel ||
+                    'AKTIVITI';
 
                   return (
                     <div
@@ -1650,7 +1731,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                         <div className="line-clamp-2">
                           <span className="text-slate-700">Mata Pelajaran: </span>
                           <span className="font-extrabold uppercase">
-                            {subj?.name || subj?.code || 'AKTIVITI'}
+                            {subjDisplay}
                           </span>
                         </div>
                       </div>

@@ -5,6 +5,7 @@ import {
   ScheduleTrack,
   SchoolClass,
   SchoolSettings,
+  SpecialRecessGroup,
   Subject,
   TimetableSlot,
 } from '../types/timetable';
@@ -22,6 +23,8 @@ export interface PeriodTimeInfo {
   label: string;
   kind: DailySlotTemplate['kind'];
   slotLabel: string;
+  customName?: string;
+  customShortCode?: string;
   defaultTeacherIds?: string[];
   defaultTeacherMode?: 'agihan' | 'co_teaching';
   defaultClassIds?: string[];
@@ -145,40 +148,104 @@ export function buildDefaultKssrKssmSlots(
   return slots;
 }
 
-export function computeTrackPeriodTimes(
+function computePeriodsFromTemplates(
   settings: SchoolSettings,
-  track: ScheduleTrack
+  templates: DailySlotTemplate[],
+  specialRecessGroup?: SpecialRecessGroup | null
 ): PeriodTimeInfo[] {
-  const templates =
-    track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
   let cursor = parseTimeToMinutes(settings.startTime);
+  const validSpecialIdx =
+    specialRecessGroup &&
+    specialRecessGroup.rehatSlotIndex >= 0 &&
+    specialRecessGroup.rehatSlotIndex < templates.length
+      ? specialRecessGroup.rehatSlotIndex
+      : -1;
 
   return templates.map((tpl, idx) => {
-    const dur = Math.max(5, tpl.durationMinutes || 30);
+    const isSpecialRehatSlot = validSpecialIdx !== -1 && idx === validSpecialIdx;
+    const isOverriddenOldRehat =
+      validSpecialIdx !== -1 && tpl.kind === 'rehat' && idx !== validSpecialIdx;
+
+    const effectiveKind: DailySlotTemplate['kind'] = isSpecialRehatSlot
+      ? 'rehat'
+      : isOverriddenOldRehat
+      ? 'pdp'
+      : tpl.kind;
+
+    let dur = Math.max(
+      5,
+      isOverriddenOldRehat
+        ? settings.periodDurationMinutes || 30
+        : tpl.durationMinutes || 30
+    );
+
     const trimmedCustom = tpl.customStartTime?.trim() ?? '';
-    const hasCustomStart = /^\d{1,2}:\d{2}$/.test(trimmedCustom);
-    const startMin = hasCustomStart
-      ? parseTimeToMinutes(trimmedCustom)
-      : cursor;
+    let hasCustomStart = !isOverriddenOldRehat && /^\d{1,2}:\d{2}$/.test(trimmedCustom);
+    let startMin = hasCustomStart ? parseTimeToMinutes(trimmedCustom) : cursor;
+
+    if (isSpecialRehatSlot && specialRecessGroup) {
+      const spStart = specialRecessGroup.startTime?.trim() ?? '';
+      const spEnd = specialRecessGroup.endTime?.trim() ?? '';
+      const hasSpStart = /^\d{1,2}:\d{2}$/.test(spStart);
+      const hasSpEnd = /^\d{1,2}:\d{2}$/.test(spEnd);
+      if (hasSpStart) {
+        startMin = parseTimeToMinutes(spStart);
+        hasCustomStart = true;
+      }
+      if (hasSpEnd) {
+        const endCandidate = parseTimeToMinutes(spEnd);
+        if (endCandidate > startMin) {
+          dur = Math.max(5, endCandidate - startMin);
+        }
+      } else if (
+        typeof specialRecessGroup.durationMinutes === 'number' &&
+        specialRecessGroup.durationMinutes >= 5
+      ) {
+        dur = specialRecessGroup.durationMinutes;
+      } else {
+        dur = Math.max(5, settings.recessDurationMinutes || 20);
+      }
+    }
+
     cursor = startMin + dur;
     const endMin = cursor;
     const start = formatMinutesToHHMM(startMin);
     const end = formatMinutesToHHMM(endMin);
 
+    const customShort = tpl.customShortCode?.trim() || '';
+    const customFull = tpl.customName?.trim() || '';
+
     const defaultLabel =
-      tpl.kind === 'rehat'
+      effectiveKind === 'rehat'
         ? 'REHAT'
-        : tpl.kind === 'perhimpunan'
+        : effectiveKind === 'perhimpunan'
         ? 'PER'
-        : tpl.kind === 'pembentukan_karakter'
+        : effectiveKind === 'pembentukan_karakter'
         ? 'Pembentukan Karakter'
-        : tpl.kind === 'kokurikulum'
+        : effectiveKind === 'kokurikulum'
         ? 'Kokurikulum'
-        : tpl.kind === 'literasi'
+        : effectiveKind === 'literasi'
         ? 'Literasi'
-        : tpl.kind === 'numerasi'
+        : effectiveKind === 'numerasi'
         ? 'Numerasi'
+        : effectiveKind === 'lain_lain'
+        ? customShort || customFull || 'Lain-lain'
         : 'PdP';
+
+    const effectiveSlotLabel = isSpecialRehatSlot
+      ? 'REHAT'
+      : isOverriddenOldRehat
+      ? 'PdP'
+      : effectiveKind === 'lain_lain'
+      ? customShort || customFull || tpl.label || defaultLabel
+      : tpl.label || defaultLabel;
+
+    let effectiveLockedByDay = tpl.lockedSubjectByDay;
+    if (isSpecialRehatSlot) {
+      effectiveLockedByDay = undefined;
+    } else if (isOverriddenOldRehat) {
+      effectiveLockedByDay = undefined;
+    }
 
     return {
       id: tpl.id,
@@ -191,14 +258,46 @@ export function computeTrackPeriodTimes(
       durationMinutes: dur,
       hasCustomStart,
       label: `${start} - ${end}`,
-      kind: tpl.kind,
-      slotLabel: tpl.label || defaultLabel,
-      defaultTeacherIds: tpl.defaultTeacherIds,
-      defaultTeacherMode: tpl.defaultTeacherMode,
-      defaultClassIds: tpl.defaultClassIds,
-      lockedSubjectByDay: tpl.lockedSubjectByDay,
+      kind: effectiveKind,
+      slotLabel: effectiveSlotLabel,
+      customName: effectiveKind === 'lain_lain' ? customFull || undefined : undefined,
+      customShortCode:
+        effectiveKind === 'lain_lain' ? customShort || undefined : undefined,
+      defaultTeacherIds: isOverriddenOldRehat || isSpecialRehatSlot ? undefined : tpl.defaultTeacherIds,
+      defaultTeacherMode: isOverriddenOldRehat || isSpecialRehatSlot ? undefined : tpl.defaultTeacherMode,
+      defaultClassIds: isOverriddenOldRehat || isSpecialRehatSlot ? undefined : tpl.defaultClassIds,
+      lockedSubjectByDay: effectiveLockedByDay,
     };
   });
+}
+
+export function getSpecialRecessGroupForClass(
+  settings: SchoolSettings,
+  classId: string
+): SpecialRecessGroup | null {
+  if (!settings.specialRecess?.enabled) return null;
+  const groups = settings.specialRecess.groups ?? [];
+  return groups.find((g) => g.classIds.includes(classId)) ?? null;
+}
+
+export function computeTrackPeriodTimes(
+  settings: SchoolSettings,
+  track: ScheduleTrack
+): PeriodTimeInfo[] {
+  const templates =
+    track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
+  return computePeriodsFromTemplates(settings, templates, null);
+}
+
+export function computeClassPeriodTimes(
+  settings: SchoolSettings,
+  cls: Pick<SchoolClass, 'id' | 'defaultCurriculum'>
+): PeriodTimeInfo[] {
+  const track = getTrackForCurriculum(cls.defaultCurriculum);
+  const templates =
+    track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
+  const group = getSpecialRecessGroupForClass(settings, cls.id);
+  return computePeriodsFromTemplates(settings, templates, group);
 }
 
 export function intervalsOverlap(
@@ -319,6 +418,14 @@ export function buildTeacherDisplayColumns(params: {
       : 'KSSM'
     : undefined;
 
+  const hasSpecialRecess = Boolean(
+    settings.specialRecess?.enabled &&
+      (settings.specialRecess.groups ?? []).some((g) => g.classIds.length > 0)
+  );
+  const classPeriodsList = hasSpecialRecess
+    ? allClasses.map((c) => computeClassPeriodTimes(settings, c))
+    : [];
+
   const columns: TeacherDisplayColumn[] = [];
 
   for (let pIdx = 0; pIdx < maxSlots; pIdx++) {
@@ -328,16 +435,18 @@ export function buildTeacherDisplayColumns(params: {
     if (!fallback) continue;
 
     const slotsAtP = teacherSlots.filter((s) => s.periodIndex === pIdx);
-    const isRehatDef =
-      (fallback.kind === 'rehat' ||
+    const allClassesRehatAtP = hasSpecialRecess && classPeriodsList.length > 0
+      ? classPeriodsList.every((cp) => !cp[pIdx] || cp[pIdx].kind === 'rehat')
+      : fallback.kind === 'rehat' ||
         kssr?.kind === 'rehat' ||
-        kp27?.kind === 'rehat') &&
-      slotsAtP.length === 0;
+        kp27?.kind === 'rehat';
+
+    const isRehatDef = allClassesRehatAtP && slotsAtP.length === 0;
 
     if (isRehatDef) {
       const rKp27 = (kp27?.kind === 'rehat' ? kp27 : kp27RehatPeriod) ?? fallback;
       const rSec = (kssr?.kind === 'rehat' ? kssr : kssrRehatPeriod) ?? fallback;
-      const isDualRehat = Boolean(secondaryRehatLabel);
+      const isDualRehat = Boolean(secondaryRehatLabel) && !hasSpecialRecess;
       columns.push({
         key: `${pIdx}_rehat`,
         periodIndex: pIdx,

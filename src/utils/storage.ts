@@ -20,6 +20,29 @@ export const DEFAULT_SETTINGS: SchoolSettings = {
   kssrKssmSlots: buildDefaultKssrKssmSlots(30, 10, 5, 20),
   kp27MaxSlotsByDay: {},
   kssrKssmMaxSlotsByDay: {},
+  specialRecess: {
+    enabled: false,
+    groups: [
+      {
+        id: 'rehat_sesi_1',
+        name: 'Rehat Sesi 1',
+        classIds: [],
+        rehatSlotIndex: 4,
+        startTime: '09:30',
+        endTime: '09:50',
+        durationMinutes: 20,
+      },
+      {
+        id: 'rehat_sesi_2',
+        name: 'Rehat Sesi 2',
+        classIds: [],
+        rehatSlotIndex: 5,
+        startTime: '10:00',
+        endTime: '10:20',
+        durationMinutes: 20,
+      },
+    ],
+  },
   schoolLogoDataUrl: '',
   effectiveDate: '',
   schoolYear: String(new Date().getFullYear()),
@@ -41,6 +64,29 @@ export function createEmptyState(): AppState {
       kssrKssmSlots: buildDefaultKssrKssmSlots(30, 10, 5, 20),
       kp27MaxSlotsByDay: {},
       kssrKssmMaxSlotsByDay: {},
+      specialRecess: {
+        enabled: false,
+        groups: [
+          {
+            id: 'rehat_sesi_1',
+            name: 'Rehat Sesi 1',
+            classIds: [],
+            rehatSlotIndex: 4,
+            startTime: '09:30',
+            endTime: '09:50',
+            durationMinutes: 20,
+          },
+          {
+            id: 'rehat_sesi_2',
+            name: 'Rehat Sesi 2',
+            classIds: [],
+            rehatSlotIndex: 5,
+            startTime: '10:00',
+            endTime: '10:20',
+            durationMinutes: 20,
+          },
+        ],
+      },
     },
     teachers: [],
     classes: [],
@@ -88,6 +134,30 @@ export function loadStateFromStorage(): AppState {
           typeof rawSettings.kssrKssmMaxSlotsByDay === 'object'
             ? rawSettings.kssrKssmMaxSlotsByDay
             : {},
+        specialRecess:
+          rawSettings?.specialRecess &&
+          typeof rawSettings.specialRecess === 'object'
+            ? {
+                enabled: Boolean(rawSettings.specialRecess.enabled),
+                groups: Array.isArray(rawSettings.specialRecess.groups)
+                  ? rawSettings.specialRecess.groups.map((g, gIdx) => ({
+                      id: g.id || `rehat_sesi_${gIdx + 1}`,
+                      name: g.name || `Rehat Sesi ${gIdx + 1}`,
+                      classIds: Array.isArray(g.classIds) ? g.classIds : [],
+                      rehatSlotIndex:
+                        typeof g.rehatSlotIndex === 'number'
+                          ? g.rehatSlotIndex
+                          : 4 + gIdx,
+                      startTime: g.startTime,
+                      endTime: g.endTime,
+                      durationMinutes:
+                        typeof g.durationMinutes === 'number'
+                          ? g.durationMinutes
+                          : 20,
+                    }))
+                  : DEFAULT_SETTINGS.specialRecess!.groups,
+              }
+            : DEFAULT_SETTINGS.specialRecess,
         reliefStrategy: {
           ...DEFAULT_SETTINGS.reliefStrategy!,
           ...(rawSettings?.reliefStrategy ?? {}),

@@ -10,6 +10,7 @@ import {
 import {
   buildKokurikulumSlotKeySet,
   buildTeacherDisplayColumns,
+  computeClassPeriodTimes,
   getDayNames,
 } from '../utils/timeSlots';
 import { CutePanelIcon, CuteSubjectIcon } from './CuteIcons';
@@ -446,6 +447,18 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                           const isPk = slot?.slotKind === 'pembentukan_karakter';
                           const isLit = slot?.slotKind === 'literasi';
                           const isNum = slot?.slotKind === 'numerasi';
+                          const isLain = slot?.slotKind === 'lain_lain';
+                          const clsPeriod =
+                            cls && settings.specialRecess?.enabled
+                              ? computeClassPeriodTimes(settings, cls).find(
+                                  (cp) => cp.periodIndex === col.periodIndex
+                                )
+                              : undefined;
+                          const hasCustomClassTime = Boolean(
+                            clsPeriod &&
+                              (clsPeriod.start !== col.start ||
+                                clsPeriod.end !== col.end)
+                          );
 
                           return (
                             <td
@@ -461,13 +474,19 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   ? 'bg-sky-50/70 dark:bg-sky-950/40'
                                   : isNum
                                   ? 'bg-violet-50/70 dark:bg-violet-950/40'
+                                  : isLain
+                                  ? 'bg-cyan-50/70 dark:bg-cyan-950/40'
                                   : ''
                               }`}
                             >
                               {hasKokoSlash && slot && cls ? (
                                 <div
                                   className="relative h-14 rounded-md overflow-hidden border border-teal-300/90 dark:border-teal-700"
-                                  title={`${displaySubjText} (${cls.name}) / Kokurikulum (KOKU)`}
+                                  title={`${displaySubjText} (${cls.name}${
+                                    hasCustomClassTime && clsPeriod
+                                      ? ` · ${clsPeriod.start}-${clsPeriod.end}`
+                                      : ''
+                                  }) / Kokurikulum (KOKU)`}
                                 >
                                   <svg
                                     viewBox="0 0 100 100"
@@ -546,6 +565,11 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                   <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate px-2">
                                     {cls.name}
                                   </div>
+                                  {hasCustomClassTime && clsPeriod && (
+                                    <div className="text-[8.5px] font-mono-tabular text-amber-700 dark:text-amber-300 leading-none">
+                                      {clsPeriod.start}-{clsPeriod.end}
+                                    </div>
+                                  )}
 
                                   <div className="flex items-center justify-center gap-1">
                                     {subj && (
@@ -564,7 +588,10 @@ export const TeacherTimetableView: React.FC<TeacherTimetableViewProps> = ({
                                         isPrimaryTeacherRole &&
                                         isMergedTeacherRole
                                           ? `${primarySubj?.name || ''} / ${mergedSubj?.name || ''}`
-                                          : subj?.name || slot.customLabel || undefined
+                                          : subj?.name ||
+                                            slot.customActivityName ||
+                                            slot.customLabel ||
+                                            undefined
                                       }
                                     >
                                       {displaySubjText}

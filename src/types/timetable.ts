@@ -15,7 +15,8 @@ export type SlotKind =
   | 'pembentukan_karakter'
   | 'kokurikulum'
   | 'literasi'
-  | 'numerasi';
+  | 'numerasi'
+  | 'lain_lain';
 
 export type SubjectIconKey =
   | 'book'
@@ -50,7 +51,11 @@ export interface DailySlotTemplate {
   customStartTime?: string;
   kind: SlotKind;
   label?: string;
-  /** Optional default teachers when kind is pembentukan_karakter, kokurikulum, literasi, numerasi, or pdp */
+  /** Custom activity full name when kind === 'lain_lain' */
+  customName?: string;
+  /** Short abbreviation shown in timetables when kind === 'lain_lain' */
+  customShortCode?: string;
+  /** Optional default teachers when kind is pembentukan_karakter, kokurikulum, literasi, numerasi, lain_lain, or pdp */
   defaultTeacherIds?: string[];
   /** How multiple default teachers are scheduled across days ('agihan' = 1 teacher/day rotated smartly, 'co_teaching' = all together) */
   defaultTeacherMode?: 'agihan' | 'co_teaching';
@@ -66,13 +71,16 @@ export interface DailySlotTemplate {
         | 'pembentukan_karakter'
         | 'kokurikulum'
         | 'literasi'
-        | 'numerasi';
+        | 'numerasi'
+        | 'lain_lain';
       subjectId?: string;
       teacherIds?: string[];
       teacherMode?: 'agihan' | 'co_teaching';
       classIds?: string[];
       pkDurationMinutes?: number;
       pkAlign?: 'start' | 'end';
+      customName?: string;
+      customShortCode?: string;
     }
   >;
 }
@@ -90,6 +98,25 @@ export interface ReliefStrategySettings {
   reliefPolicyVersion?: number;
 }
 
+export interface SpecialRecessGroup {
+  id: string;
+  name: string;
+  classIds: string[];
+  /** 0-based slot index in the class's track template that becomes REHAT */
+  rehatSlotIndex: number;
+  /** Optional explicit recess start time HH:mm */
+  startTime?: string;
+  /** Optional explicit recess end time HH:mm */
+  endTime?: string;
+  /** Fallback duration in minutes if endTime is not explicitly provided */
+  durationMinutes?: number;
+}
+
+export interface SpecialRecessSettings {
+  enabled: boolean;
+  groups: SpecialRecessGroup[];
+}
+
 export interface SchoolSettings {
   schoolName: string;
   schoolLevel: SchoolLevel;
@@ -105,6 +132,8 @@ export interface SchoolSettings {
   /** Per-day active slot limit (dayIndex 0..4 -> count of slots, e.g. early dismissal on Friday) */
   kp27MaxSlotsByDay: Record<number, number>;
   kssrKssmMaxSlotsByDay: Record<number, number>;
+  /** Custom class/group-based recess sessions (supports 2 or 3 staggered recess times) */
+  specialRecess?: SpecialRecessSettings;
   /** Uploaded school logo (PNG/JPEG data URL) saved in localStorage and embedded in generated PDFs */
   schoolLogoDataUrl?: string;
   /** Default effective date shown on printed PDFs (editable in PDF preview) */
@@ -182,7 +211,8 @@ export interface TimetableSlot {
   isCoTeaching: boolean;
   locked?: boolean;
   slotKind?: SlotKind; // defaults to 'pdp'
-  customLabel?: string; // e.g., 'Perhimpunan Rasmi', 'Pembentukan Karakter'
+  customLabel?: string; // e.g., 'Perhimpunan Rasmi', 'Pembentukan Karakter', or abbreviation for 'lain_lain'
+  customActivityName?: string; // full activity name when slotKind === 'lain_lain'
 }
 
 export interface ClashInfo {

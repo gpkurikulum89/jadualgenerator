@@ -8,7 +8,7 @@ import {
   TimetableSlot,
 } from '../types/timetable';
 import { CuteSubjectIcon } from './CuteIcons';
-import { Lock, Unlock, Trash2, X, Users, Check } from 'lucide-react';
+import { Lock, Unlock, Trash2, X, Users, Check, Plus } from 'lucide-react';
 
 interface SlotEditorModalProps {
   cls: SchoolClass;
@@ -62,29 +62,37 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   const [subjectId, setSubjectId] = useState<string>(
     existingSlot?.subjectId || selectableSubjects[0]?.id || ''
   );
-  const [teacher1, setTeacher1] = useState<string>(
-    existingSlot?.primaryTeacherIds?.[0] ?? existingSlot?.teacherIds[0] ?? ''
-  );
-  const [teacher2, setTeacher2] = useState<string>(
-    existingSlot?.primaryTeacherIds?.[1] ??
-      (!existingSlot?.mergedSubjectId ? existingSlot?.teacherIds[1] : undefined) ??
-      ''
-  );
+  const initialPrimaryList = (() => {
+    const base =
+      existingSlot?.primaryTeacherIds ??
+      (existingSlot?.mergedSubjectId
+        ? existingSlot.teacherIds.filter(
+            (id) => !existingSlot.mergedTeacherIds?.includes(id)
+          )
+        : existingSlot?.teacherIds ?? []);
+    const clean = base.filter(Boolean);
+    return [clean[0] ?? '', clean[1] ?? '', ...clean.slice(2)];
+  })();
+  const [coTeacherIds, setCoTeacherIds] = useState<string[]>(initialPrimaryList);
   const [isMergedSubject, setIsMergedSubject] = useState<boolean>(
     Boolean(existingSlot?.mergedSubjectId)
   );
   const [mergedSubjectId, setMergedSubjectId] = useState<string>(
     existingSlot?.mergedSubjectId || ''
   );
-  const [mergedTeacher1, setMergedTeacher1] = useState<string>(
-    existingSlot?.mergedTeacherIds?.[0] ?? ''
-  );
-  const [mergedTeacher2, setMergedTeacher2] = useState<string>(
-    existingSlot?.mergedTeacherIds?.[1] ?? ''
+  const initialMergedList = (() => {
+    const clean = (existingSlot?.mergedTeacherIds ?? []).filter(Boolean);
+    return [clean[0] ?? '', clean[1] ?? '', ...clean.slice(2)];
+  })();
+  const [mergedCoTeacherIds, setMergedCoTeacherIds] = useState<string[]>(
+    initialMergedList
   );
   const [locked, setLocked] = useState<boolean>(existingSlot?.locked ?? true);
   const [customLabel, setCustomLabel] = useState<string>(
     existingSlot?.customLabel ?? ''
+  );
+  const [customActivityName, setCustomActivityName] = useState<string>(
+    existingSlot?.customActivityName ?? ''
   );
   const [applyTeachersToAll, setApplyTeachersToAll] = useState<boolean>(false);
 
@@ -122,15 +130,13 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
     .filter(Boolean)
     .join(',');
   const currentPrimaryKey = Array.from(
-    new Set([teacher1, teacher2].filter(Boolean))
+    new Set(coTeacherIds.filter(Boolean))
   ).join(',');
   const initialMergedKey = (existingSlot?.mergedTeacherIds ?? [])
     .filter(Boolean)
     .join(',');
   const currentMergedKey = isMergedSubject
-    ? Array.from(new Set([mergedTeacher1, mergedTeacher2].filter(Boolean))).join(
-        ','
-      )
+    ? Array.from(new Set(mergedCoTeacherIds.filter(Boolean))).join(',')
     : '';
   const teacherTaggingChanged =
     Boolean(existingSlot) &&
@@ -145,18 +151,29 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
       (m) => m.classId === cls.id && m.subjectId === nextSubjId
     );
     if (map) {
-      setTeacher1(map.teacherAssignments[0]?.teacherId ?? '');
-      setTeacher2(map.teacherAssignments[1]?.teacherId ?? '');
+      const mappedPrimary = map.teacherAssignments
+        .map((a) => a.teacherId)
+        .filter(Boolean);
+      setCoTeacherIds([
+        mappedPrimary[0] ?? '',
+        mappedPrimary[1] ?? '',
+        ...mappedPrimary.slice(2),
+      ]);
       if (map.isMergedSubject && map.mergedSubjectId) {
         setIsMergedSubject(true);
         setMergedSubjectId(map.mergedSubjectId);
-        setMergedTeacher1(map.mergedTeacherAssignments?.[0]?.teacherId ?? '');
-        setMergedTeacher2(map.mergedTeacherAssignments?.[1]?.teacherId ?? '');
+        const mappedMerged = (map.mergedTeacherAssignments ?? [])
+          .map((a) => a.teacherId)
+          .filter(Boolean);
+        setMergedCoTeacherIds([
+          mappedMerged[0] ?? '',
+          mappedMerged[1] ?? '',
+          ...mappedMerged.slice(2),
+        ]);
       } else {
         setIsMergedSubject(false);
         setMergedSubjectId('');
-        setMergedTeacher1('');
-        setMergedTeacher2('');
+        setMergedCoTeacherIds(['', '']);
       }
     } else if (mergedSubjectId === nextSubjId) {
       const alt = validSubjects.find((s) => s.id !== nextSubjId);
@@ -191,13 +208,37 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
       return;
     }
 
-    const primaryIds = Array.from(new Set([teacher1, teacher2].filter(Boolean)));
+    if (slotKind === 'lain_lain') {
+      const uniqueTIds = Array.from(new Set(coTeacherIds.filter(Boolean)));
+      const shortLabel =
+        customLabel.trim() || customActivityName.trim() || 'Lain';
+      const fullName = customActivityName.trim() || undefined;
+      onSaveSlot({
+        id: baseId,
+        classId: cls.id,
+        dayIndex,
+        periodIndex,
+        mappingId: '',
+        subjectId: '',
+        teacherIds: uniqueTIds,
+        curriculum: cls.defaultCurriculum,
+        isCoTeaching: uniqueTIds.length >= 2,
+        locked,
+        slotKind: 'lain_lain',
+        customLabel: shortLabel,
+        customActivityName: fullName,
+      });
+      onClose();
+      return;
+    }
+
+    const primaryIds = Array.from(new Set(coTeacherIds.filter(Boolean)));
     const activeMergedSubjectId =
       slotKind === 'pdp' && isMergedSubject && mergedSubjectId && mergedSubjectId !== subjectId
         ? mergedSubjectId
         : undefined;
     const mergedIds = activeMergedSubjectId
-      ? Array.from(new Set([mergedTeacher1, mergedTeacher2].filter(Boolean)))
+      ? Array.from(new Set(mergedCoTeacherIds.filter(Boolean)))
       : [];
     const uniqueTIds = Array.from(new Set([...primaryIds, ...mergedIds]));
     const isSpecialKind =
@@ -281,7 +322,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Jenis Slot
             </label>
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
               <button
                 type="button"
                 onClick={() => setSlotKind('pdp')}
@@ -363,121 +404,203 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
               >
                 Kokurikulum
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlotKind('lain_lain');
+                  setLocked(true);
+                }}
+                className={`col-span-2 sm:col-span-2 py-1.5 px-2 text-xs font-semibold rounded-md transition-colors ${
+                  slotKind === 'lain_lain'
+                    ? 'bg-white dark:bg-slate-900 text-cyan-700 dark:text-cyan-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Lain-lain
+              </button>
             </div>
           </div>
 
           {slotKind !== 'perhimpunan' ? (
             <>
-              {(slotKind === 'pembentukan_karakter' ||
-                slotKind === 'kokurikulum' ||
-                slotKind === 'literasi' ||
-                slotKind === 'numerasi') && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Label Slot
-                  </label>
-                  <input
-                    type="text"
-                    value={customLabel}
-                    onChange={(e) => setCustomLabel(e.target.value)}
-                    placeholder={
-                      slotKind === 'kokurikulum'
-                        ? 'Kokurikulum'
-                        : slotKind === 'literasi'
-                        ? 'Literasi'
-                        : slotKind === 'numerasi'
-                        ? 'Numerasi'
-                        : 'Pembentukan Karakter'
-                    }
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  />
+              {slotKind === 'lain_lain' ? (
+                <div className="p-3 rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/60 dark:bg-cyan-950/30 space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-cyan-900 dark:text-cyan-200 mb-1">
+                      Nama Aktiviti
+                    </label>
+                    <input
+                      type="text"
+                      value={customActivityName}
+                      onChange={(e) => setCustomActivityName(e.target.value)}
+                      placeholder="Contoh: Bacaan Pagi / Solat Dhuha / NILAM"
+                      className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-cyan-300 dark:border-cyan-700 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-cyan-900 dark:text-cyan-200 mb-1">
+                      Singkatan (Dipaparkan pada Jadual)
+                    </label>
+                    <input
+                      type="text"
+                      value={customLabel}
+                      onChange={(e) => setCustomLabel(e.target.value)}
+                      placeholder="Contoh: BP / DHUHA / NILAM"
+                      className="w-full px-3 py-2 text-sm font-bold uppercase bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-cyan-300 dark:border-cyan-700 rounded-lg"
+                    />
+                  </div>
                 </div>
+              ) : (
+                <>
+                  {(slotKind === 'pembentukan_karakter' ||
+                    slotKind === 'kokurikulum' ||
+                    slotKind === 'literasi' ||
+                    slotKind === 'numerasi') && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Label Slot
+                      </label>
+                      <input
+                        type="text"
+                        value={customLabel}
+                        onChange={(e) => setCustomLabel(e.target.value)}
+                        placeholder={
+                          slotKind === 'kokurikulum'
+                            ? 'Kokurikulum'
+                            : slotKind === 'literasi'
+                            ? 'Literasi'
+                            : slotKind === 'numerasi'
+                            ? 'Numerasi'
+                            : 'Pembentukan Karakter'
+                        }
+                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {slotKind === 'pembentukan_karakter' ||
+                      slotKind === 'kokurikulum' ||
+                      slotKind === 'literasi' ||
+                      slotKind === 'numerasi'
+                        ? 'Subjek (Pilihan)'
+                        : isMergedSubject
+                        ? 'Subjek 1 (Atas Kiri)'
+                        : 'Subjek'}
+                    </label>
+                    {validSubjects.length === 0 ? (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 p-2 rounded-lg border border-amber-200 dark:border-amber-800">
+                        Tiada subjek berdaftar. Sila tambah subjek di panel Daftar Subjek.
+                      </p>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        {subjectId && subjectMap.get(subjectId) && (
+                          <CuteSubjectIcon
+                            iconKey={subjectMap.get(subjectId)!.iconKey}
+                            color={subjectMap.get(subjectId)!.color}
+                            size={20}
+                          />
+                        )}
+                        <select
+                          value={subjectId}
+                          onChange={(e) => handleSubjectChange(e.target.value)}
+                          className="flex-1 px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                        >
+                          {(slotKind === 'pembentukan_karakter' ||
+                            slotKind === 'kokurikulum' ||
+                            slotKind === 'literasi' ||
+                            slotKind === 'numerasi') && (
+                            <option value="">-- Tiada / Guna Label Sahaja --</option>
+                          )}
+                          {selectableSubjects.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  {slotKind === 'pembentukan_karakter' ||
-                  slotKind === 'kokurikulum' ||
-                  slotKind === 'literasi' ||
-                  slotKind === 'numerasi'
-                    ? 'Subjek (Pilihan)'
-                    : isMergedSubject
-                    ? 'Subjek 1 (Atas Kiri)'
-                    : 'Subjek'}
-                </label>
-                {validSubjects.length === 0 ? (
-                  <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 p-2 rounded-lg border border-amber-200 dark:border-amber-800">
-                    Tiada subjek berdaftar. Sila tambah subjek di panel Daftar Subjek.
-                  </p>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    {subjectId && subjectMap.get(subjectId) && (
-                      <CuteSubjectIcon
-                        iconKey={subjectMap.get(subjectId)!.iconKey}
-                        color={subjectMap.get(subjectId)!.color}
-                        size={20}
-                      />
-                    )}
-                    <select
-                      value={subjectId}
-                      onChange={(e) => handleSubjectChange(e.target.value)}
-                      className="flex-1 px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
-                    >
-                      {(slotKind === 'pembentukan_karakter' ||
-                        slotKind === 'kokurikulum' ||
-                        slotKind === 'literasi' ||
-                        slotKind === 'numerasi') && (
-                        <option value="">-- Tiada / Guna Label Sahaja --</option>
-                      )}
-                      {selectableSubjects.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.code})
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {coTeacherIds.map((tid, idx) => (
+                    <div key={idx}>
+                      <label className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        <span className="flex items-center gap-1">
+                          {idx >= 1 && (
+                            <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                          )}
+                          {idx === 0
+                            ? isMergedSubject
+                              ? 'Guru Subjek 1'
+                              : slotKind === 'lain_lain'
+                              ? 'Guru Utama (Pilihan)'
+                              : 'Guru Utama'
+                            : isMergedSubject
+                            ? `Guru Subjek 1 (${idx + 1})`
+                            : `Guru ${idx + 1} (Co-Teaching)`}
+                        </span>
+                        {idx >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCoTeacherIds((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="text-slate-400 hover:text-red-600 p-0.5 rounded"
+                            title="Buang guru ini"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </label>
+                      <select
+                        value={tid}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setCoTeacherIds((prev) =>
+                            prev.map((item, i) => (i === idx ? nextVal : item))
+                          );
+                        }}
+                        className="w-full px-2.5 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      >
+                        <option value="">
+                          {idx === 0 ? '-- Pilih Guru --' : '-- Tiada --'}
                         </option>
-                      ))}
-                    </select>
-                  </div>
+                        {teachers
+                          .filter(
+                            (t) =>
+                              t.id === tid ||
+                              !coTeacherIds.some((other, i) => i !== idx && other === t.id)
+                          )
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.code})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                {teachers.length > coTeacherIds.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const used = new Set(coTeacherIds.filter(Boolean));
+                      const nextTeacher = teachers.find((t) => !used.has(t.id));
+                      setCoTeacherIds((prev) => [...prev, nextTeacher?.id ?? '']);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 rounded-lg transition-colors"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Tambah Guru Co-Teaching
+                  </button>
                 )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isMergedSubject ? 'Guru Subjek 1' : 'Guru Utama'}
-                  </label>
-                  <select
-                    value={teacher1}
-                    onChange={(e) => setTeacher1(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  >
-                    <option value="">-- Pilih Guru --</option>
-                    {teachers.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    {isMergedSubject ? 'Guru Subjek 1 (Tambahan)' : 'Guru 2 (Co-Teaching)'}
-                  </label>
-                  <select
-                    value={teacher2}
-                    onChange={(e) => setTeacher2(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  >
-                    <option value="">-- Tiada --</option>
-                    {teachers
-                      .filter((t) => t.id !== teacher1)
-                      .map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.code})
-                        </option>
-                      ))}
-                  </select>
-                </div>
               </div>
 
               {slotKind === 'pdp' && mergedSubjectOptions.length > 0 && (
@@ -526,44 +649,84 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-indigo-800 dark:text-indigo-300 mb-1">
-                            Guru Subjek 2
-                          </label>
-                          <select
-                            value={mergedTeacher1}
-                            onChange={(e) => setMergedTeacher1(e.target.value)}
-                            className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-indigo-300 dark:border-indigo-700 rounded-lg"
-                          >
-                            <option value="">-- Pilih Guru --</option>
-                            {teachers.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name} ({t.code})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-indigo-800 dark:text-indigo-300 mb-1">
-                            Guru Subjek 2 (Tambahan)
-                          </label>
-                          <select
-                            value={mergedTeacher2}
-                            onChange={(e) => setMergedTeacher2(e.target.value)}
-                            className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-indigo-300 dark:border-indigo-700 rounded-lg"
-                          >
-                            <option value="">-- Tiada --</option>
-                            {teachers
-                              .filter((t) => t.id !== mergedTeacher1)
-                              .map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.name} ({t.code})
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {mergedCoTeacherIds.map((mtid, mIdx) => (
+                            <div key={mIdx}>
+                              <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300 mb-1">
+                                <span>
+                                  {mIdx === 0
+                                    ? 'Guru Subjek 2'
+                                    : `Guru Subjek 2 (${mIdx + 1})`}
+                                </span>
+                                {mIdx >= 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setMergedCoTeacherIds((prev) =>
+                                        prev.filter((_, i) => i !== mIdx)
+                                      )
+                                    }
+                                    className="text-indigo-400 hover:text-red-600 p-0.5 rounded"
+                                    title="Buang guru ini"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </label>
+                              <select
+                                value={mtid}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setMergedCoTeacherIds((prev) =>
+                                    prev.map((item, i) =>
+                                      i === mIdx ? nextVal : item
+                                    )
+                                  );
+                                }}
+                                className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-indigo-300 dark:border-indigo-700 rounded-lg"
+                              >
+                                <option value="">
+                                  {mIdx === 0 ? '-- Pilih Guru --' : '-- Tiada --'}
                                 </option>
-                              ))}
-                          </select>
+                                {teachers
+                                  .filter(
+                                    (t) =>
+                                      t.id === mtid ||
+                                      !mergedCoTeacherIds.some(
+                                        (other, i) => i !== mIdx && other === t.id
+                                      )
+                                  )
+                                  .map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.name} ({t.code})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          ))}
                         </div>
+                        {teachers.length > mergedCoTeacherIds.length && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const used = new Set(
+                                mergedCoTeacherIds.filter(Boolean)
+                              );
+                              const nextTeacher = teachers.find(
+                                (t) => !used.has(t.id)
+                              );
+                              setMergedCoTeacherIds((prev) => [
+                                ...prev,
+                                nextTeacher?.id ?? '',
+                              ]);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Tambah Guru Subjek 2
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -666,8 +829,11 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
             <button
               type="button"
               disabled={
-                slotKind === 'pdp' &&
-                (!subjectId || (isMergedSubject && !mergedSubjectId))
+                (slotKind === 'pdp' &&
+                  (!subjectId || (isMergedSubject && !mergedSubjectId))) ||
+                (slotKind === 'lain_lain' &&
+                  !customLabel.trim() &&
+                  !customActivityName.trim())
               }
               onClick={handleSave}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-slate-300 whitespace-nowrap"

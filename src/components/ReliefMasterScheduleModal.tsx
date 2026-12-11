@@ -232,7 +232,12 @@ export const ReliefMasterScheduleModal: React.FC<
                 <span className="text-red-700 dark:text-red-300 font-semibold">
                   · Fokus: Slot {effectiveSelectedAbsentSlot.periodIndex + 1} (
                   {focusedClass?.name ?? 'Kelas'} ·{' '}
-                  {focusedSubject?.code || focusedSubject?.name || 'Aktiviti'})
+                  {focusedSubject?.code ||
+                    focusedSubject?.name ||
+                    effectiveSelectedAbsentSlot.customLabel ||
+                    effectiveSelectedAbsentSlot.customActivityName ||
+                    'Aktiviti'}
+                  )
                 </span>
               )}
             </div>
@@ -391,7 +396,11 @@ export const ReliefMasterScheduleModal: React.FC<
                                         {cls?.name ?? 'Kelas'}
                                       </div>
                                       <div className="text-[9.5px] truncate">
-                                        {subj?.code || subj?.name || 'Aktiviti'}
+                                        {subj?.code ||
+                                          subj?.name ||
+                                          teachingSlot.customLabel ||
+                                          teachingSlot.customActivityName ||
+                                          'Aktiviti'}
                                       </div>
                                       {reliefTeacher && (
                                         <div className="mt-0.5 px-1 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold font-mono-tabular truncate">
@@ -436,32 +445,14 @@ export const ReliefMasterScheduleModal: React.FC<
                                         {cls?.name ?? 'Kelas'}
                                       </div>
                                       <div className="text-[9.5px] truncate">
-                                        {subj?.code || subj?.name || 'Aktiviti'}
+                                        {subj?.code ||
+                                          subj?.name ||
+                                          teachingSlot.customLabel ||
+                                          teachingSlot.customActivityName ||
+                                          'Aktiviti'}
                                       </div>
                                     </div>
                                   )}
-                                </td>
-                              );
-                            }
-
-                            if (p.kind === 'rehat') {
-                              return (
-                                <td
-                                  key={p.id}
-                                  className="bg-amber-50/70 dark:bg-amber-950/30 border-r border-slate-200 dark:border-slate-800 text-center text-[9.5px] font-bold text-amber-800 dark:text-amber-300"
-                                >
-                                  REHAT
-                                </td>
-                              );
-                            }
-
-                            if (isAbsentTeacher) {
-                              return (
-                                <td
-                                  key={p.id}
-                                  className="p-1 border-r border-slate-200 dark:border-slate-800 text-center text-[9.5px] text-red-400"
-                                >
-                                  —
                                 </td>
                               );
                             }
@@ -485,6 +476,31 @@ export const ReliefMasterScheduleModal: React.FC<
                                   )
                                 );
                               });
+
+                            if (
+                              p.kind === 'rehat' &&
+                              overlappingAbsentSlots.length === 0
+                            ) {
+                              return (
+                                <td
+                                  key={p.id}
+                                  className="bg-amber-50/70 dark:bg-amber-950/30 border-r border-slate-200 dark:border-slate-800 text-center text-[9.5px] font-bold text-amber-800 dark:text-amber-300"
+                                >
+                                  REHAT
+                                </td>
+                              );
+                            }
+
+                            if (isAbsentTeacher) {
+                              return (
+                                <td
+                                  key={p.id}
+                                  className="p-1 border-r border-slate-200 dark:border-slate-800 text-center text-[9.5px] text-red-400"
+                                >
+                                  —
+                                </td>
+                              );
+                            }
 
                             const assignedRelHere = isViewingEffectiveDay
                               ? currentReliefs.find((r) => {
