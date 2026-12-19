@@ -151,20 +151,28 @@ export function buildDefaultKssrKssmSlots(
 function computePeriodsFromTemplates(
   settings: SchoolSettings,
   templates: DailySlotTemplate[],
-  specialRecessGroup?: SpecialRecessGroup | null
+  specialRecessGroups?: SpecialRecessGroup[]
 ): PeriodTimeInfo[] {
   let cursor = parseTimeToMinutes(settings.startTime);
-  const validSpecialIdx =
-    specialRecessGroup &&
-    specialRecessGroup.rehatSlotIndex >= 0 &&
-    specialRecessGroup.rehatSlotIndex < templates.length
-      ? specialRecessGroup.rehatSlotIndex
-      : -1;
+  const specialGroupByIndex = new Map<number, SpecialRecessGroup>();
+  if (specialRecessGroups && specialRecessGroups.length > 0) {
+    for (const grp of specialRecessGroups) {
+      if (
+        grp.rehatSlotIndex >= 0 &&
+        grp.rehatSlotIndex < templates.length &&
+        !specialGroupByIndex.has(grp.rehatSlotIndex)
+      ) {
+        specialGroupByIndex.set(grp.rehatSlotIndex, grp);
+      }
+    }
+  }
+  const hasSpecialRecess = specialGroupByIndex.size > 0;
 
   return templates.map((tpl, idx) => {
-    const isSpecialRehatSlot = validSpecialIdx !== -1 && idx === validSpecialIdx;
+    const matchedSpecialGroup = specialGroupByIndex.get(idx);
+    const isSpecialRehatSlot = Boolean(matchedSpecialGroup);
     const isOverriddenOldRehat =
-      validSpecialIdx !== -1 && tpl.kind === 'rehat' && idx !== validSpecialIdx;
+      hasSpecialRecess && tpl.kind === 'rehat' && !isSpecialRehatSlot;
 
     const effectiveKind: DailySlotTemplate['kind'] = isSpecialRehatSlot
       ? 'rehat'
@@ -183,9 +191,9 @@ function computePeriodsFromTemplates(
     let hasCustomStart = !isOverriddenOldRehat && /^\d{1,2}:\d{2}$/.test(trimmedCustom);
     let startMin = hasCustomStart ? parseTimeToMinutes(trimmedCustom) : cursor;
 
-    if (isSpecialRehatSlot && specialRecessGroup) {
-      const spStart = specialRecessGroup.startTime?.trim() ?? '';
-      const spEnd = specialRecessGroup.endTime?.trim() ?? '';
+    if (isSpecialRehatSlot && matchedSpecialGroup) {
+      const spStart = matchedSpecialGroup.startTime?.trim() ?? '';
+      const spEnd = matchedSpecialGroup.endTime?.trim() ?? '';
       const hasSpStart = /^\d{1,2}:\d{2}$/.test(spStart);
       const hasSpEnd = /^\d{1,2}:\d{2}$/.test(spEnd);
       if (hasSpStart) {
@@ -198,10 +206,10 @@ function computePeriodsFromTemplates(
           dur = Math.max(5, endCandidate - startMin);
         }
       } else if (
-        typeof specialRecessGroup.durationMinutes === 'number' &&
-        specialRecessGroup.durationMinutes >= 5
+        typeof matchedSpecialGroup.durationMinutes === 'number' &&
+        matchedSpecialGroup.durationMinutes >= 5
       ) {
-        dur = specialRecessGroup.durationMinutes;
+        dur = matchedSpecialGroup.durationMinutes;
       } else {
         dur = Math.max(5, settings.recessDurationMinutes || 20);
       }
@@ -271,13 +279,20 @@ function computePeriodsFromTemplates(
   });
 }
 
+export function getSpecialRecessGroupsForClass(
+  settings: SchoolSettings,
+  classId: string
+): SpecialRecessGroup[] {
+  if (!settings.specialRecess?.enabled) return [];
+  const groups = settings.specialRecess.groups ?? [];
+  return groups.filter((g) => g.classIds.includes(classId));
+}
+
 export function getSpecialRecessGroupForClass(
   settings: SchoolSettings,
   classId: string
 ): SpecialRecessGroup | null {
-  if (!settings.specialRecess?.enabled) return null;
-  const groups = settings.specialRecess.groups ?? [];
-  return groups.find((g) => g.classIds.includes(classId)) ?? null;
+  return getSpecialRecessGroupsForClass(settings, classId)[0] ?? null;
 }
 
 export function computeTrackPeriodTimes(
@@ -286,7 +301,7 @@ export function computeTrackPeriodTimes(
 ): PeriodTimeInfo[] {
   const templates =
     track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
-  return computePeriodsFromTemplates(settings, templates, null);
+  return computePeriodsFromTemplates(settings, templates, undefined);
 }
 
 export function computeClassPeriodTimes(
@@ -296,8 +311,8 @@ export function computeClassPeriodTimes(
   const track = getTrackForCurriculum(cls.defaultCurriculum);
   const templates =
     track === 'KP27' ? settings.kp27Slots : settings.kssrKssmSlots;
-  const group = getSpecialRecessGroupForClass(settings, cls.id);
-  return computePeriodsFromTemplates(settings, templates, group);
+  const groups = getSpecialRecessGroupsForClass(settings, cls.id);
+  return computePeriodsFromTemplates(settings, templates, groups);
 }
 
 export function intervalsOverlap(

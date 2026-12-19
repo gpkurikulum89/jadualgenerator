@@ -778,6 +778,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                 const subjCode =
                                   slot.slotKind === 'perhimpunan'
                                     ? 'PER'
+                                    : slot.slotKind === 'rehat'
+                                    ? 'REHAT'
                                     : subj?.code ||
                                       subj?.name ||
                                       slot.customLabel ||
@@ -878,6 +880,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                       </span>
                                       {tCodes &&
                                         slot.slotKind !== 'perhimpunan' &&
+                                        slot.slotKind !== 'rehat' &&
                                         isMultiCoTeach && (
                                           <div className="mt-0.5 text-[7.5px] font-semibold uppercase leading-tight text-center break-words w-full px-0.5">
                                             {tCodes}
@@ -886,6 +889,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                     </div>
                                     {tCodes &&
                                       slot.slotKind !== 'perhimpunan' &&
+                                      slot.slotKind !== 'rehat' &&
                                       !isMultiCoTeach && (
                                         <div className="absolute bottom-0.5 left-1 text-[8.5px] font-medium uppercase leading-none truncate max-w-[92%]">
                                           {tCodes}
@@ -1511,6 +1515,16 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                                     key={p.id}
                                     className="border border-slate-300 bg-white"
                                   />
+                                );
+                              }
+                              if (slot.slotKind === 'rehat') {
+                                return (
+                                  <td
+                                    key={p.id}
+                                    className="border border-slate-300 bg-amber-50 text-[10px] font-bold text-amber-800 px-0.5"
+                                  >
+                                    <div>REHAT</div>
+                                  </td>
                                 );
                               }
                               const subj = slot.subjectId

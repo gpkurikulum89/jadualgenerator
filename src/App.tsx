@@ -26,7 +26,11 @@ import {
   loadStateFromStorage,
   saveStateToStorage,
 } from './utils/storage';
-import { getTrackForCurriculum } from './utils/timeSlots';
+import {
+  computeTrackPeriodTimes,
+  getMaxSlotsForDay,
+  getTrackForCurriculum,
+} from './utils/timeSlots';
 import {
   detectAllClashes,
   generateSmartTimetable,
@@ -306,14 +310,115 @@ export default function App() {
   // Settings handlers (with bidirectional teacher sync for PK / Literasi / Numerasi)
   const handleUpdateSettings = (next: SchoolSettings) => {
     setState((prev) => {
-      if (prev.timetable.length === 0) {
+      const specialActivitiesChanged =
+        prev.settings.specialActivities !== next.specialActivities;
+
+      if (prev.timetable.length === 0 && !specialActivitiesChanged) {
         return { ...prev, settings: next };
       }
 
       const classMap = new Map(prev.classes.map((c) => [c.id, c]));
       const classIndexMap = new Map(prev.classes.map((c, idx) => [c.id, idx]));
+      const validTeacherIds = new Set(prev.teachers.map((t) => t.id));
       let nextTimetable = prev.timetable;
       let changed = false;
+
+      if (specialActivitiesChanged) {
+        // Remove stale special_act_* slots first
+        const filtered = nextTimetable.filter(
+          (s) => !s.id.startsWith('special_act_')
+        );
+        if (filtered.length !== nextTimetable.length) {
+          changed = true;
+        }
+        nextTimetable = filtered;
+
+        if (next.specialActivities?.enabled) {
+          const kp27Times = computeTrackPeriodTimes(next, 'KP27');
+          const kssrTimes = computeTrackPeriodTimes(next, 'KSSR_KSSM');
+          const slotsToAdd: TimetableSlot[] = [];
+          const occupiedKeys = new Set<string>();
+
+          for (const item of next.specialActivities.items) {
+            const shortLabel = (item.shortCode || item.name).trim();
+            if (!shortLabel || item.classIds.length === 0) continue;
+            const baseName = (item.name || item.shortCode).trim();
+            const targetDays =
+              item.dayIndices.length > 0
+                ? item.dayIndices
+                : [0, 1, 2, 3, 4];
+            const uniqueTeachers = Array.from(
+              new Set(
+                (item.teacherIds ?? []).filter((tid) => validTeacherIds.has(tid))
+              )
+            );
+
+            for (const classId of item.classIds) {
+              const cls = classMap.get(classId);
+              if (!cls) continue;
+              const track = getTrackForCurriculum(cls.defaultCurriculum);
+              const classIdx = classIndexMap.get(cls.id) ?? 0;
+              const trackTimes = track === 'KP27' ? kp27Times : kssrTimes;
+              const pInfo = trackTimes[item.slotIndex];
+              if (!pInfo) continue;
+              const timeNote =
+                item.startTime &&
+                item.endTime &&
+                (item.startTime !== pInfo.start || item.endTime !== pInfo.end)
+                  ? ` (${item.startTime}–${item.endTime})`
+                  : '';
+              const fullActivityName = `${baseName}${timeNote}`;
+
+              for (const d of targetDays) {
+                if (d < 0 || d > 4) continue;
+                if (item.slotIndex >= getMaxSlotsForDay(next, track, d)) {
+                  continue;
+                }
+                const cellKey = `${cls.id}__${d}__${item.slotIndex}`;
+                occupiedKeys.add(cellKey);
+
+                const resolvedTeachers =
+                  item.teacherMode === 'agihan' && uniqueTeachers.length >= 2
+                    ? [
+                        uniqueTeachers[
+                          (d + classIdx) % uniqueTeachers.length
+                        ],
+                      ]
+                    : uniqueTeachers;
+
+                slotsToAdd.push({
+                  id: `special_act_${item.id}_${cls.id}_${d}_${item.slotIndex}`,
+                  classId: cls.id,
+                  dayIndex: d,
+                  periodIndex: item.slotIndex,
+                  mappingId: '',
+                  subjectId: '',
+                  teacherIds: resolvedTeachers,
+                  curriculum: cls.defaultCurriculum,
+                  isCoTeaching: resolvedTeachers.length >= 2,
+                  locked: true,
+                  slotKind: 'lain_lain',
+                  customLabel: shortLabel,
+                  customActivityName: fullActivityName,
+                });
+              }
+            }
+          }
+
+          if (slotsToAdd.length > 0) {
+            nextTimetable = [
+              ...nextTimetable.filter(
+                (s) =>
+                  !occupiedKeys.has(
+                    `${s.classId}__${s.dayIndex}__${s.periodIndex}`
+                  )
+              ),
+              ...slotsToAdd,
+            ];
+            changed = true;
+          }
+        }
+      }
 
       const applySyncUpdate = (
         track: ScheduleTrack,
@@ -331,6 +436,7 @@ export default function App() {
           const slotTrack = getTrackForCurriculum(
             cls?.defaultCurriculum ?? slot.curriculum
           );
+          if (slot.id.startsWith('special_act_')) return slot;
           if (slotTrack !== track) return slot;
           if (slot.periodIndex !== periodIndex) return slot;
           if (slot.slotKind !== kind) return slot;
@@ -440,6 +546,7 @@ export default function App() {
                 cls?.defaultCurriculum ?? slot.curriculum
               );
               if (
+                slot.id.startsWith('special_act_') ||
                 slotTrack !== track ||
                 slot.periodIndex !== pIdx ||
                 slot.slotKind !== 'lain_lain'

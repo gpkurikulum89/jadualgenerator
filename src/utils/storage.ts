@@ -43,6 +43,10 @@ export const DEFAULT_SETTINGS: SchoolSettings = {
       },
     ],
   },
+  specialActivities: {
+    enabled: false,
+    items: [],
+  },
   schoolLogoDataUrl: '',
   effectiveDate: '',
   schoolYear: String(new Date().getFullYear()),
@@ -86,6 +90,10 @@ export function createEmptyState(): AppState {
             durationMinutes: 20,
           },
         ],
+      },
+      specialActivities: {
+        enabled: false,
+        items: [],
       },
     },
     teachers: [],
@@ -158,6 +166,48 @@ export function loadStateFromStorage(): AppState {
                   : DEFAULT_SETTINGS.specialRecess!.groups,
               }
             : DEFAULT_SETTINGS.specialRecess,
+        specialActivities:
+          rawSettings?.specialActivities &&
+          typeof rawSettings.specialActivities === 'object'
+            ? {
+                enabled: Boolean(rawSettings.specialActivities.enabled),
+                items: Array.isArray(rawSettings.specialActivities.items)
+                  ? rawSettings.specialActivities.items.map((item, idx) => ({
+                      id: item.id || `aktiviti_khas_${idx + 1}`,
+                      name: typeof item.name === 'string' ? item.name : '',
+                      shortCode:
+                        typeof item.shortCode === 'string'
+                          ? item.shortCode
+                          : '',
+                      classIds: Array.isArray(item.classIds)
+                        ? item.classIds
+                        : [],
+                      dayIndices: Array.isArray(item.dayIndices)
+                        ? item.dayIndices.filter(
+                            (d) => typeof d === 'number' && d >= 0 && d <= 4
+                          )
+                        : [],
+                      slotIndex:
+                        typeof item.slotIndex === 'number'
+                          ? item.slotIndex
+                          : 0,
+                      startTime: item.startTime,
+                      endTime: item.endTime,
+                      durationMinutes:
+                        typeof item.durationMinutes === 'number'
+                          ? item.durationMinutes
+                          : 30,
+                      teacherIds: Array.isArray(item.teacherIds)
+                        ? item.teacherIds
+                        : [],
+                      teacherMode:
+                        item.teacherMode === 'agihan'
+                          ? 'agihan'
+                          : 'co_teaching',
+                    }))
+                  : [],
+              }
+            : DEFAULT_SETTINGS.specialActivities,
         reliefStrategy: {
           ...DEFAULT_SETTINGS.reliefStrategy!,
           ...(rawSettings?.reliefStrategy ?? {}),

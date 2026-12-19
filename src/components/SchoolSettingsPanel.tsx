@@ -7,6 +7,8 @@ import {
   SchoolLevel,
   SchoolSettings,
   SlotKind,
+  SpecialActivityItem,
+  SpecialActivitySettings,
   SpecialRecessGroup,
   SpecialRecessSettings,
   Subject,
@@ -41,6 +43,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -123,6 +126,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   const [lockDayKey, setLockDayKey] = useState<number>(0); // 0..4 or -1 for all
   const [lockKind, setLockKind] = useState<
     | 'perhimpunan'
+    | 'rehat'
     | 'pdp'
     | 'pembentukan_karakter'
     | 'kokurikulum'
@@ -142,6 +146,12 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   const [specialRecessDraft, setSpecialRecessDraft] = useState<SpecialRecessSettings>({
     enabled: false,
     groups: [],
+  });
+
+  const [specialActivityModalOpen, setSpecialActivityModalOpen] = useState(false);
+  const [specialActivityDraft, setSpecialActivityDraft] = useState<SpecialActivitySettings>({
+    enabled: false,
+    items: [],
   });
 
   const [logoError, setLogoError] = useState<string | null>(null);
@@ -333,7 +343,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             ...s,
             kind,
             label: defaultLabel,
-            lockedSubjectByDay: undefined,
+            defaultTeacherIds: [],
+            defaultTeacherMode: undefined,
+            lockedSubjectByDay: s.lockedSubjectByDay,
           };
         }
 
@@ -458,6 +470,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
   const getDefaultSubjectIdForKind = (
     kind:
       | 'perhimpunan'
+      | 'rehat'
       | 'pdp'
       | 'pembentukan_karakter'
       | 'kokurikulum'
@@ -466,6 +479,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
       | 'lain_lain',
     trackSubjects: Subject[]
   ): string => {
+    if (kind === 'rehat' || kind === 'perhimpunan') return '';
     if (kind === 'pembentukan_karakter') {
       return (
         trackSubjects.find((s) =>
@@ -530,6 +544,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
     slotIndex: number,
     preferredKind?:
       | 'perhimpunan'
+      | 'rehat'
       | 'pdp'
       | 'pembentukan_karakter'
       | 'kokurikulum'
@@ -545,6 +560,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
       preferredKind ??
       (slot?.kind === 'kokurikulum'
         ? 'kokurikulum'
+        : slot?.kind === 'rehat'
+        ? 'rehat'
         : slot?.kind === 'pembentukan_karakter'
         ? 'pembentukan_karakter'
         : slot?.kind === 'literasi'
@@ -646,7 +663,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
         const currentMap = { ...(s.lockedSubjectByDay ?? {}) };
         if (
           lockDayKey >= 0 &&
-          (lockKind === 'perhimpunan' || lockKind === 'kokurikulum') &&
+          (lockKind === 'perhimpunan' ||
+            lockKind === 'rehat' ||
+            lockKind === 'kokurikulum') &&
           currentMap[-1]?.kind === lockKind
         ) {
           delete currentMap[-1];
@@ -1190,6 +1209,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                               {dayLabel}:{' '}
                               {rule.kind === 'perhimpunan'
                                 ? 'PER'
+                                : rule.kind === 'rehat'
+                                ? 'REHAT'
                                 : rule.kind === 'pembentukan_karakter'
                                 ? 'P. Karakter'
                                 : rule.kind === 'literasi'
@@ -1218,16 +1239,14 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                     </div>
                   )}
 
-                  {!isRehat && (
-                    <button
-                      type="button"
-                      onClick={() => openLockModal(track, idx)}
-                      className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                    >
-                      <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                      Kunci Hari/Subjek
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => openLockModal(track, idx)}
+                    className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                  >
+                    <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                    Kunci Hari/Subjek
+                  </button>
                 </div>
               </div>
             );
@@ -1554,67 +1573,128 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const existingGroups = settings.specialRecess?.groups ?? [];
-              const fallbackGroups: SpecialRecessGroup[] =
-                existingGroups.length >= 2
-                  ? existingGroups.map((g) => ({
-                      ...g,
-                      classIds: [...g.classIds],
-                    }))
-                  : [
-                      existingGroups[0]
-                        ? {
-                            ...existingGroups[0],
-                            classIds: [...existingGroups[0].classIds],
-                          }
-                        : {
-                            id: 'rehat_sesi_1',
-                            name: 'Rehat Sesi 1',
-                            classIds: [],
-                            rehatSlotIndex: 4,
-                            startTime: kssrTimes[4]?.start ?? '09:30',
-                            endTime: formatMinutesToHHMM(
-                              parseTimeToMinutes(kssrTimes[4]?.start ?? '09:30') +
-                                (settings.recessDurationMinutes || 20)
-                            ),
-                            durationMinutes: settings.recessDurationMinutes || 20,
-                          },
-                      {
-                        id: 'rehat_sesi_2',
-                        name: 'Rehat Sesi 2',
-                        classIds: [],
-                        rehatSlotIndex: 5,
-                        startTime: kssrTimes[5]?.start ?? '10:00',
-                        endTime: formatMinutesToHHMM(
-                          parseTimeToMinutes(kssrTimes[5]?.start ?? '10:00') +
-                            (settings.recessDurationMinutes || 20)
-                        ),
-                        durationMinutes: settings.recessDurationMinutes || 20,
-                      },
-                    ];
-              setSpecialRecessDraft({
-                enabled: Boolean(settings.specialRecess?.enabled),
-                groups: fallbackGroups,
-              });
-              setSpecialRecessModalOpen(true);
-            }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
-              settings.specialRecess?.enabled
-                ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200 hover:bg-amber-100'
-                : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            <span>
-              Tetapan Rehat Khas
-              {settings.specialRecess?.enabled
-                ? ` (${settings.specialRecess.groups.length} Sesi Aktif)`
-                : ''}
-            </span>
-          </button>
+          <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const existingGroups = settings.specialRecess?.groups ?? [];
+                const fallbackGroups: SpecialRecessGroup[] =
+                  existingGroups.length >= 2
+                    ? existingGroups.map((g) => ({
+                        ...g,
+                        classIds: [...g.classIds],
+                      }))
+                    : [
+                        existingGroups[0]
+                          ? {
+                              ...existingGroups[0],
+                              classIds: [...existingGroups[0].classIds],
+                            }
+                          : {
+                              id: 'rehat_sesi_1',
+                              name: 'Rehat Sesi 1',
+                              classIds: [],
+                              rehatSlotIndex: 4,
+                              startTime: kssrTimes[4]?.start ?? '09:30',
+                              endTime: formatMinutesToHHMM(
+                                parseTimeToMinutes(kssrTimes[4]?.start ?? '09:30') +
+                                  (settings.recessDurationMinutes || 20)
+                              ),
+                              durationMinutes: settings.recessDurationMinutes || 20,
+                            },
+                        {
+                          id: 'rehat_sesi_2',
+                          name: 'Rehat Sesi 2',
+                          classIds: [],
+                          rehatSlotIndex: 5,
+                          startTime: kssrTimes[5]?.start ?? '10:00',
+                          endTime: formatMinutesToHHMM(
+                            parseTimeToMinutes(kssrTimes[5]?.start ?? '10:00') +
+                              (settings.recessDurationMinutes || 20)
+                          ),
+                          durationMinutes: settings.recessDurationMinutes || 20,
+                        },
+                      ];
+                setSpecialRecessDraft({
+                  enabled: Boolean(settings.specialRecess?.enabled),
+                  groups: fallbackGroups,
+                });
+                setSpecialRecessModalOpen(true);
+              }}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
+                settings.specialRecess?.enabled
+                  ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200 hover:bg-amber-100'
+                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                Tetapan Rehat Khas
+                {settings.specialRecess?.enabled
+                  ? ` (${settings.specialRecess.groups.length} Sesi Aktif)`
+                  : ''}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const existingItems = settings.specialActivities?.items ?? [];
+                const defaultStart = kssrTimes[0]?.start ?? settings.startTime ?? '07:30';
+                const defaultDur = kssrTimes[0]?.durationMinutes ?? settings.periodDurationMinutes ?? 30;
+                const defaultEnd =
+                  kssrTimes[0]?.end ??
+                  formatMinutesToHHMM(parseTimeToMinutes(defaultStart) + defaultDur);
+                const draftItems: SpecialActivityItem[] =
+                  existingItems.length > 0
+                    ? existingItems.map((it) => ({
+                        ...it,
+                        classIds: [...it.classIds],
+                        dayIndices: [...it.dayIndices],
+                        teacherIds: [...(it.teacherIds ?? [])],
+                        teacherMode: it.teacherMode ?? 'co_teaching',
+                      }))
+                    : [
+                        {
+                          id: `akt_${Date.now().toString(36)}`,
+                          name: '',
+                          shortCode: '',
+                          classIds: [],
+                          dayIndices: [],
+                          slotIndex: 0,
+                          startTime: defaultStart,
+                          endTime: defaultEnd,
+                          durationMinutes: defaultDur,
+                          teacherIds: [],
+                          teacherMode: 'co_teaching',
+                        },
+                      ];
+                setSpecialActivityDraft({
+                  enabled:
+                    existingItems.length === 0
+                      ? true
+                      : Boolean(settings.specialActivities?.enabled),
+                  items: draftItems,
+                });
+                setSpecialActivityModalOpen(true);
+              }}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
+                settings.specialActivities?.enabled &&
+                settings.specialActivities.items.length > 0
+                  ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-400 dark:border-cyan-600 text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100'
+                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+              <span>
+                Tetapan Aktiviti Khas
+                {settings.specialActivities?.enabled &&
+                settings.specialActivities.items.length > 0
+                  ? ` (${settings.specialActivities.items.length} Aktiviti Aktif)`
+                  : ''}
+              </span>
+            </button>
+          </div>
         </div>
 
         {settings.schoolLevel === 'rendah' &&
@@ -1813,6 +1893,27 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         Janaan jadual akan melangkau slot ini tanpa mengikat mana-mana guru.
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/40 dark:bg-amber-950/20 cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40">
+                    <input
+                      type="radio"
+                      name="lockKind"
+                      checked={lockKind === 'rehat'}
+                      onChange={() => {
+                        setLockKind('rehat');
+                        setLockTeacherIds([]);
+                        setShowAllLockTeachers(false);
+                      }}
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                        Kunci Waktu Rehat (REHAT)
+                      </div>
+                      <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                        Janaan jadual akan melangkau slot ini sebagai waktu rehat tanpa mengikat mana-mana guru.
                       </div>
                     </div>
                   </label>
@@ -2443,19 +2544,13 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
           setSpecialRecessDraft((prev) => ({
             ...prev,
             groups: prev.groups.map((g) => {
-              if (g.id === groupId) {
-                const exists = g.classIds.includes(classId);
-                return {
-                  ...g,
-                  classIds: exists
-                    ? g.classIds.filter((id) => id !== classId)
-                    : [...g.classIds, classId],
-                };
-              }
-              // Remove class from other groups so each class belongs to at most 1 recess session
+              if (g.id !== groupId) return g;
+              const exists = g.classIds.includes(classId);
               return {
                 ...g,
-                classIds: g.classIds.filter((id) => id !== classId),
+                classIds: exists
+                  ? g.classIds.filter((id) => id !== classId)
+                  : [...g.classIds, classId],
               };
             }),
           }));
@@ -2748,20 +2843,11 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                                         const ids = sortedClasses
                                           .filter((c) => c.levelNumber <= 3)
                                           .map((c) => c.id);
-                                        setSpecialRecessDraft((prev) => ({
-                                          ...prev,
-                                          groups: prev.groups.map((item) =>
-                                            item.id === grp.id
-                                              ? { ...item, classIds: ids }
-                                              : {
-                                                  ...item,
-                                                  classIds:
-                                                    item.classIds.filter(
-                                                      (id) => !ids.includes(id)
-                                                    ),
-                                                }
+                                        updateGroupField(grp.id, {
+                                          classIds: Array.from(
+                                            new Set([...grp.classIds, ...ids])
                                           ),
-                                        }));
+                                        });
                                       }}
                                       className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
                                     >
@@ -2776,20 +2862,11 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                                         const ids = sortedClasses
                                           .filter((c) => c.levelNumber >= 4)
                                           .map((c) => c.id);
-                                        setSpecialRecessDraft((prev) => ({
-                                          ...prev,
-                                          groups: prev.groups.map((item) =>
-                                            item.id === grp.id
-                                              ? { ...item, classIds: ids }
-                                              : {
-                                                  ...item,
-                                                  classIds:
-                                                    item.classIds.filter(
-                                                      (id) => !ids.includes(id)
-                                                    ),
-                                                }
+                                        updateGroupField(grp.id, {
+                                          classIds: Array.from(
+                                            new Set([...grp.classIds, ...ids])
                                           ),
-                                        }));
+                                        });
                                       }}
                                       className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
                                     >
@@ -2823,13 +2900,14 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                                     const checked = grp.classIds.includes(
                                       cls.id
                                     );
-                                    const otherGrp = !checked
-                                      ? specialRecessDraft.groups.find(
-                                          (other) =>
-                                            other.id !== grp.id &&
-                                            other.classIds.includes(cls.id)
-                                        )
-                                      : undefined;
+                                    const otherSessionLabels = specialRecessDraft.groups
+                                      .map((other, oIdx) =>
+                                        other.id !== grp.id &&
+                                        other.classIds.includes(cls.id)
+                                          ? `S${oIdx + 1}`
+                                          : null
+                                      )
+                                      .filter((lbl): lbl is string => Boolean(lbl));
                                     return (
                                       <label
                                         key={cls.id}
@@ -2853,12 +2931,8 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                                           </span>
                                         </span>
                                         <span className="text-[9px] font-semibold text-slate-400 shrink-0">
-                                          {otherGrp
-                                            ? `S${
-                                                specialRecessDraft.groups.indexOf(
-                                                  otherGrp
-                                                ) + 1
-                                              }`
+                                          {otherSessionLabels.length > 0
+                                            ? otherSessionLabels.join(',')
                                             : cls.defaultCurriculum}
                                         </span>
                                       </label>
@@ -2896,6 +2970,697 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                 >
                   <Check className="w-3.5 h-3.5" />
                   Simpan Tetapan Rehat Khas
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: Tetapan Aktiviti Khas (Manual, Slot Masa, Kelas & Guru Pilihan) */}
+      {specialActivityModalOpen && (() => {
+        const sortedClasses = [...classes].sort(
+          (a, b) => a.levelNumber - b.levelNumber || a.name.localeCompare(b.name)
+        );
+        const sortedTeachers = [...teachers].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+        const maxSlotOptions = Math.max(
+          settings.kp27Slots.length,
+          settings.kssrKssmSlots.length,
+          8
+        );
+
+        const updateActivityField = (
+          itemId: string,
+          patch: Partial<SpecialActivityItem>
+        ) => {
+          setSpecialActivityDraft((prev) => ({
+            ...prev,
+            items: prev.items.map((item) => {
+              if (item.id !== itemId) return item;
+              const updated = { ...item, ...patch };
+              if (updated.startTime && updated.endTime) {
+                const diff =
+                  parseTimeToMinutes(updated.endTime) -
+                  parseTimeToMinutes(updated.startTime);
+                if (diff >= 5) {
+                  updated.durationMinutes = diff;
+                }
+              }
+              return updated;
+            }),
+          }));
+        };
+
+        const toggleClassInActivity = (itemId: string, classId: string) => {
+          setSpecialActivityDraft((prev) => ({
+            ...prev,
+            items: prev.items.map((item) => {
+              if (item.id !== itemId) return item;
+              const exists = item.classIds.includes(classId);
+              return {
+                ...item,
+                classIds: exists
+                  ? item.classIds.filter((id) => id !== classId)
+                  : [...item.classIds, classId],
+              };
+            }),
+          }));
+        };
+
+        const toggleDayInActivity = (itemId: string, dayIdx: number) => {
+          setSpecialActivityDraft((prev) => ({
+            ...prev,
+            items: prev.items.map((item) => {
+              if (item.id !== itemId) return item;
+              const exists = item.dayIndices.includes(dayIdx);
+              const nextDays = exists
+                ? item.dayIndices.filter((d) => d !== dayIdx)
+                : [...item.dayIndices, dayIdx].sort((a, b) => a - b);
+              return {
+                ...item,
+                dayIndices: nextDays,
+              };
+            }),
+          }));
+        };
+
+        const toggleTeacherInActivity = (itemId: string, teacherId: string) => {
+          setSpecialActivityDraft((prev) => ({
+            ...prev,
+            items: prev.items.map((item) => {
+              if (item.id !== itemId) return item;
+              const current = item.teacherIds ?? [];
+              const exists = current.includes(teacherId);
+              return {
+                ...item,
+                teacherIds: exists
+                  ? current.filter((id) => id !== teacherId)
+                  : [...current, teacherId],
+              };
+            }),
+          }));
+        };
+
+        const addBlankActivity = () => {
+          const refStart = kssrTimes[0]?.start ?? settings.startTime ?? '07:30';
+          const refDur =
+            kssrTimes[0]?.durationMinutes ?? settings.periodDurationMinutes ?? 30;
+          const refEnd =
+            kssrTimes[0]?.end ??
+            formatMinutesToHHMM(parseTimeToMinutes(refStart) + refDur);
+          setSpecialActivityDraft((prev) => ({
+            ...prev,
+            items: [
+              ...prev.items,
+              {
+                id: `akt_${Date.now().toString(36)}_${prev.items.length + 1}`,
+                name: '',
+                shortCode: '',
+                classIds: [],
+                dayIndices: [],
+                slotIndex: 0,
+                startTime: refStart,
+                endTime: refEnd,
+                durationMinutes: refDur,
+                teacherIds: [],
+                teacherMode: 'co_teaching',
+              },
+            ],
+          }));
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="special-activity-title"
+          >
+            <div className="no-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-cyan-100 dark:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="special-activity-title"
+                      className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      Tetapan Aktiviti Khas (Manual Mengikut Kelas &amp; Guru)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Isikan aktiviti secara manual, pilih slot masa, hari, kelas dan guru terlibat (jika ada). Maklumat direkodkan terus ke Jadual Induk, Jadual Kelas &amp; Jadual Individu Guru.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSpecialActivityModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                  aria-label="Tutup tetapan aktiviti khas"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
+                {/* Enable Switch */}
+                <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+                  <div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Aktifkan Tetapan Aktiviti Khas
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Apabila diaktifkan, aktiviti khas yang mempunyai nama atau singkatan dan kelas bertanda akan dipaparkan secara automatik di Jadual Induk, Jadual Kelas, Jadual Individu Guru (jika guru dipilih) serta cetakan PDF.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={specialActivityDraft.enabled}
+                    onChange={(e) =>
+                      setSpecialActivityDraft((prev) => ({
+                        ...prev,
+                        enabled: e.target.checked,
+                      }))
+                    }
+                    className="mt-1 h-5 w-5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 shrink-0"
+                  />
+                </label>
+
+                {specialActivityDraft.enabled && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                        Senarai Aktiviti Khas ({specialActivityDraft.items.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={addBlankActivity}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 rounded-lg hover:bg-cyan-100"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Tambah Aktiviti Khas
+                      </button>
+                    </div>
+
+                    {specialActivityDraft.items.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-2">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Tiada aktiviti khas lagi. Klik &ldquo;Tambah Aktiviti Khas&rdquo; untuk mula mengisi.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3.5">
+                        {specialActivityDraft.items.map((item, idx) => {
+                          const durDisplay =
+                            item.startTime && item.endTime
+                              ? Math.max(
+                                  5,
+                                  parseTimeToMinutes(item.endTime) -
+                                    parseTimeToMinutes(item.startTime)
+                                )
+                              : item.durationMinutes ?? 30;
+                          const selectedTeachers = item.teacherIds ?? [];
+
+                          return (
+                            <div
+                              key={item.id}
+                              className="rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/30 dark:bg-cyan-950/20 p-3.5 space-y-3"
+                            >
+                              {/* Activity Name & Short Code Header */}
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 flex-1 min-w-[220px]">
+                                  <span className="mt-1 w-6 h-6 rounded-md bg-cyan-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
+                                        Nama Aktiviti
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={item.name}
+                                        onChange={(e) =>
+                                          updateActivityField(item.id, {
+                                            name: e.target.value,
+                                          })
+                                        }
+                                        placeholder="Contoh: Bacaan Yasin / Solat Zohor / Sukaneka"
+                                        className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
+                                        Singkatan (Di Jadual)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={item.shortCode}
+                                        onChange={(e) =>
+                                          updateActivityField(item.id, {
+                                            shortCode: e.target.value,
+                                          })
+                                        }
+                                        maxLength={12}
+                                        placeholder="Contoh: BY"
+                                        className="w-full px-2.5 py-1.5 text-xs font-bold uppercase border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSpecialActivityDraft((prev) => ({
+                                      ...prev,
+                                      items: prev.items.filter(
+                                        (x) => x.id !== item.id
+                                      ),
+                                    }))
+                                  }
+                                  className="mt-4 inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Buang
+                                </button>
+                              </div>
+
+                              {/* Slot Position & Clock Time */}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                    Kedudukan Slot Masa
+                                  </label>
+                                  <select
+                                    value={item.slotIndex}
+                                    onChange={(e) => {
+                                      const nextIdx = Number(e.target.value);
+                                      const tplSlot =
+                                        kssrTimes[nextIdx] ?? kp27Times[nextIdx];
+                                      const tplStart =
+                                        tplSlot?.start ??
+                                        item.startTime ??
+                                        '07:30';
+                                      const dur =
+                                        tplSlot?.durationMinutes ??
+                                        item.durationMinutes ??
+                                        30;
+                                      const tplEnd =
+                                        tplSlot?.end ??
+                                        formatMinutesToHHMM(
+                                          parseTimeToMinutes(tplStart) + dur
+                                        );
+                                      updateActivityField(item.id, {
+                                        slotIndex: nextIdx,
+                                        startTime: tplStart,
+                                        endTime: tplEnd,
+                                        durationMinutes: dur,
+                                      });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                  >
+                                    {Array.from(
+                                      { length: maxSlotOptions },
+                                      (_, sIdx) => (
+                                        <option key={sIdx} value={sIdx}>
+                                          Slot {sIdx + 1}
+                                          {kssrTimes[sIdx]
+                                            ? ` (${kssrTimes[sIdx].start}–${kssrTimes[sIdx].end})`
+                                            : ''}
+                                        </option>
+                                      )
+                                    )}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                    Masa Mula
+                                  </label>
+                                  <input
+                                    type="time"
+                                    value={item.startTime ?? '07:30'}
+                                    onChange={(e) => {
+                                      const newStart = e.target.value;
+                                      const newEnd = formatMinutesToHHMM(
+                                        parseTimeToMinutes(newStart) +
+                                          (item.durationMinutes || 30)
+                                      );
+                                      updateActivityField(item.id, {
+                                        startTime: newStart,
+                                        endTime: newEnd,
+                                      });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                  />
+                                </div>
+
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                    Masa Tamat ({durDisplay} min)
+                                  </label>
+                                  <input
+                                    type="time"
+                                    value={item.endTime ?? '08:00'}
+                                    onChange={(e) =>
+                                      updateActivityField(item.id, {
+                                        endTime: e.target.value,
+                                      })
+                                    }
+                                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Days Involved */}
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                    Hari Terlibat:
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {item.dayIndices.length === 0
+                                      ? 'Semua hari persekolahan'
+                                      : item.dayIndices
+                                          .map((d) => days[d] ?? '')
+                                          .filter(Boolean)
+                                          .join(', ')}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateActivityField(item.id, {
+                                        dayIndices: [],
+                                      })
+                                    }
+                                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
+                                      item.dayIndices.length === 0
+                                        ? 'bg-cyan-600 border-cyan-600 text-white'
+                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Semua Hari
+                                  </button>
+                                  {days.map((dName, dIdx) => {
+                                    const active = item.dayIndices.includes(dIdx);
+                                    return (
+                                      <button
+                                        key={dIdx}
+                                        type="button"
+                                        onClick={() =>
+                                          toggleDayInActivity(item.id, dIdx)
+                                        }
+                                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
+                                          active
+                                            ? 'bg-cyan-600 border-cyan-600 text-white'
+                                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        {dName}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Class Checkboxes */}
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                    Pilih Kelas ({item.classIds.length} dipilih):
+                                  </span>
+                                  {sortedClasses.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const ids = sortedClasses
+                                            .filter((c) => c.levelNumber <= 3)
+                                            .map((c) => c.id);
+                                          updateActivityField(item.id, {
+                                            classIds: Array.from(
+                                              new Set([...item.classIds, ...ids])
+                                            ),
+                                          });
+                                        }}
+                                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                                      >
+                                        {settings.schoolLevel === 'rendah'
+                                          ? 'Tahap 1 (T1–T3)'
+                                          : 'Men. Rendah (T1–T3)'}
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const ids = sortedClasses
+                                            .filter((c) => c.levelNumber >= 4)
+                                            .map((c) => c.id);
+                                          updateActivityField(item.id, {
+                                            classIds: Array.from(
+                                              new Set([...item.classIds, ...ids])
+                                            ),
+                                          });
+                                        }}
+                                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                                      >
+                                        {settings.schoolLevel === 'rendah'
+                                          ? 'Tahap 2 (T4–T6)'
+                                          : 'Men. Atas (T4–T6)'}
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateActivityField(item.id, {
+                                            classIds: sortedClasses.map(
+                                              (c) => c.id
+                                            ),
+                                          })
+                                        }
+                                        className="font-semibold text-cyan-700 dark:text-cyan-400 hover:underline"
+                                      >
+                                        Semua Kelas
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateActivityField(item.id, {
+                                            classIds: [],
+                                          })
+                                        }
+                                        className="font-semibold text-slate-500 hover:text-red-600"
+                                      >
+                                        Kosongkan
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {sortedClasses.length === 0 ? (
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5">
+                                    Tiada kelas berdaftar lagi. Sila daftar kelas di menu Daftar Kelas terlebih dahulu.
+                                  </p>
+                                ) : (
+                                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                                    {sortedClasses.map((cls) => {
+                                      const checked = item.classIds.includes(
+                                        cls.id
+                                      );
+                                      const otherActivityLabels = specialActivityDraft.items
+                                        .map((other, oIdx) =>
+                                          other.id !== item.id &&
+                                          other.classIds.includes(cls.id)
+                                            ? `A${oIdx + 1}`
+                                            : null
+                                        )
+                                        .filter((lbl): lbl is string =>
+                                          Boolean(lbl)
+                                        );
+                                      return (
+                                        <label
+                                          key={cls.id}
+                                          className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                            checked
+                                              ? 'bg-white dark:bg-slate-900 border-cyan-500 text-cyan-950 dark:text-cyan-200 font-bold shadow-2xs'
+                                              : 'bg-white/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white'
+                                          }`}
+                                        >
+                                          <span className="flex items-center gap-1.5 min-w-0">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={() =>
+                                                toggleClassInActivity(
+                                                  item.id,
+                                                  cls.id
+                                                )
+                                              }
+                                              className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 shrink-0"
+                                            />
+                                            <span className="truncate">
+                                              {cls.name}
+                                            </span>
+                                          </span>
+                                          <span className="text-[9px] font-semibold text-slate-400 shrink-0">
+                                            {otherActivityLabels.length > 0
+                                              ? otherActivityLabels.join(',')
+                                              : cls.defaultCurriculum}
+                                          </span>
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Optional Teacher Tagging */}
+                              <div className="pt-2 border-t border-cyan-200/70 dark:border-cyan-800/70">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                    <Users className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                                    Guru Terlibat — Pilihan ({selectedTeachers.length} dipilih)
+                                  </span>
+                                  {selectedTeachers.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActivityField(item.id, {
+                                          teacherIds: [],
+                                        })
+                                      }
+                                      className="text-[11px] font-semibold text-slate-500 hover:text-red-600"
+                                    >
+                                      Kosongkan
+                                    </button>
+                                  )}
+                                </div>
+
+                                {selectedTeachers.length >= 2 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActivityField(item.id, {
+                                          teacherMode: 'co_teaching',
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
+                                        (item.teacherMode ?? 'co_teaching') ===
+                                        'co_teaching'
+                                          ? 'bg-cyan-600 border-cyan-600 text-white'
+                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      Serentak (Co-Teach)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActivityField(item.id, {
+                                          teacherMode: 'agihan',
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
+                                        item.teacherMode === 'agihan'
+                                          ? 'bg-cyan-600 border-cyan-600 text-white'
+                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      Agihan (1 guru / hari)
+                                    </button>
+                                  </div>
+                                )}
+
+                                {sortedTeachers.length === 0 ? (
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    Tiada guru berdaftar lagi. Aktiviti tetap boleh disimpan tanpa guru terlibat.
+                                  </p>
+                                ) : (
+                                  <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 pr-1">
+                                    {sortedTeachers.map((teacher) => {
+                                      const checked = selectedTeachers.includes(
+                                        teacher.id
+                                      );
+                                      return (
+                                        <label
+                                          key={teacher.id}
+                                          className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                            checked
+                                              ? 'bg-white dark:bg-slate-900 border-cyan-500 text-cyan-950 dark:text-cyan-200 font-semibold shadow-2xs'
+                                              : 'bg-white/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white'
+                                          }`}
+                                        >
+                                          <span className="flex items-center gap-1.5 min-w-0">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={() =>
+                                                toggleTeacherInActivity(
+                                                  item.id,
+                                                  teacher.id
+                                                )
+                                              }
+                                              className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 shrink-0"
+                                            />
+                                            <span
+                                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor:
+                                                  teacher.avatarColor,
+                                              }}
+                                            />
+                                            <span className="truncate">
+                                              {teacher.name}
+                                            </span>
+                                          </span>
+                                          <span className="text-[10px] font-mono-tabular font-semibold text-slate-400 shrink-0">
+                                            {teacher.code}
+                                          </span>
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSpecialActivityModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({
+                      ...settings,
+                      specialActivities: specialActivityDraft,
+                    });
+                    setSpecialActivityModalOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-cyan-600 rounded-lg hover:bg-cyan-700"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Simpan Tetapan Aktiviti Khas
                 </button>
               </div>
             </div>

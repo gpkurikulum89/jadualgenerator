@@ -193,6 +193,15 @@ function buildSlotCellMeta(
       locked: slot.locked,
     };
   }
+  if (slot.slotKind === 'rehat') {
+    return {
+      type: 'rehat',
+      subjectText: 'REHAT',
+      teacherText: '',
+      slotKind: 'rehat',
+      locked: slot.locked,
+    };
+  }
 
   const subj = slot.subjectId ? subjectMap.get(slot.subjectId) : undefined;
   const mergedSubj = slot.mergedSubjectId
@@ -528,6 +537,9 @@ function formatSlotTextForGrid(
 
   if (slot.slotKind === 'perhimpunan') {
     return 'PER';
+  }
+  if (slot.slotKind === 'rehat') {
+    return 'REHAT';
   }
 
   const subj = slot.subjectId ? subjectMap.get(slot.subjectId) : undefined;
@@ -1009,6 +1021,16 @@ export function exportClassTimetablePDF(
           doc.setLineWidth(0.25);
           doc.rect(x, y, w, h, 'S');
 
+          if (meta.type === 'rehat') {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9.5);
+            doc.setTextColor(0, 0, 0);
+            doc.text('REHAT', x + w / 2, y + h / 2 + 1, {
+              align: 'center',
+              maxWidth: w - 2,
+            });
+            return;
+          }
           if (meta.type !== 'slot') return;
 
           if (meta.isMergedSubject && meta.mergedSubjectText) {

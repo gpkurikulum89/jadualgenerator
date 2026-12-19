@@ -743,6 +743,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                         (t) => t.code || t.name.split(' ')[0]
                       );
                       const isPerhimpunan = slot?.slotKind === 'perhimpunan';
+                      const isRehatSlot = slot?.slotKind === 'rehat';
                       const isPk = slot?.slotKind === 'pembentukan_karakter';
                       const isLit = slot?.slotKind === 'literasi';
                       const isNum = slot?.slotKind === 'numerasi';
@@ -839,6 +840,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                   ? 'bg-red-50 dark:bg-red-950/70 border-red-400 text-red-950 dark:text-red-100 ring-1 ring-red-400'
                                   : isPerhimpunan
                                   ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-950 dark:text-teal-100'
+                                  : isRehatSlot
+                                  ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
                                   : isPk
                                   ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-950 dark:text-indigo-100'
                                   : isLit
@@ -1012,6 +1015,8 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                       title={
                                         isPerhimpunan
                                           ? 'Perhimpunan (PER)'
+                                          : isRehatSlot
+                                          ? 'REHAT'
                                           : subj?.name ||
                                             slot.customActivityName ||
                                             slot.customLabel
@@ -1021,11 +1026,13 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                                         ? subj.code || subj.name
                                         : isPerhimpunan
                                         ? 'PER'
+                                        : isRehatSlot
+                                        ? 'REHAT'
                                         : slot.customLabel || 'Aktiviti'}
                                     </span>
                                   </div>
 
-                                  {isPerhimpunan ? null : isCoTeachCard ? (
+                                  {isPerhimpunan || isRehatSlot ? null : isCoTeachCard ? (
                                     slotTeachers.length > 2 ? (
                                       <div
                                         className="mt-1 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80 bg-gradient-to-br from-sky-50 via-indigo-50/80 to-violet-50 dark:from-indigo-950/60 dark:via-slate-900/80 dark:to-violet-950/50 px-1 py-1"

@@ -67,6 +67,7 @@ export interface DailySlotTemplate {
     {
       kind:
         | 'perhimpunan'
+        | 'rehat'
         | 'pdp'
         | 'pembentukan_karakter'
         | 'kokurikulum'
@@ -117,6 +118,35 @@ export interface SpecialRecessSettings {
   groups: SpecialRecessGroup[];
 }
 
+export interface SpecialActivityItem {
+  id: string;
+  /** Full activity name e.g. "Bacaan Yasin" / "Solat Zohor" */
+  name: string;
+  /** Short code displayed inside timetable cells e.g. "BY" / "SZ" */
+  shortCode: string;
+  /** Participating class IDs selected via checkbox */
+  classIds: string[];
+  /** Day indices (0..4). Empty array means all school days */
+  dayIndices: number[];
+  /** 0-based slot index in the class's track template */
+  slotIndex: number;
+  /** Optional explicit start time HH:mm */
+  startTime?: string;
+  /** Optional explicit end time HH:mm */
+  endTime?: string;
+  /** Fallback duration in minutes if endTime not explicitly provided */
+  durationMinutes?: number;
+  /** Optional involved teacher IDs (reflected in Teacher Timetable) */
+  teacherIds?: string[];
+  /** Multiple teacher handling: 'co_teaching' (all together) or 'agihan' (rotated) */
+  teacherMode?: 'co_teaching' | 'agihan';
+}
+
+export interface SpecialActivitySettings {
+  enabled: boolean;
+  items: SpecialActivityItem[];
+}
+
 export interface SchoolSettings {
   schoolName: string;
   schoolLevel: SchoolLevel;
@@ -134,6 +164,8 @@ export interface SchoolSettings {
   kssrKssmMaxSlotsByDay: Record<number, number>;
   /** Custom class/group-based recess sessions (supports 2 or 3 staggered recess times) */
   specialRecess?: SpecialRecessSettings;
+  /** Manual special activities with custom slot time, classes, days, and optional teachers */
+  specialActivities?: SpecialActivitySettings;
   /** Uploaded school logo (PNG/JPEG data URL) saved in localStorage and embedded in generated PDFs */
   schoolLogoDataUrl?: string;
   /** Default effective date shown on printed PDFs (editable in PDF preview) */

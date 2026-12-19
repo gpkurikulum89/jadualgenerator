@@ -822,6 +822,7 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                               : false;
                             const isPerhimpunan =
                               slot?.slotKind === 'perhimpunan';
+                            const isRehatSlot = slot?.slotKind === 'rehat';
                             const isPk =
                               slot?.slotKind === 'pembentukan_karakter';
                             const isLit = slot?.slotKind === 'literasi';
@@ -915,6 +916,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                     ? 'bg-red-50 dark:bg-red-950/60 hover:bg-red-100/70'
                                     : isPerhimpunan
                                     ? 'bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100/60'
+                                    : isRehatSlot
+                                    ? 'bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100/60'
                                     : isPk
                                     ? 'bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100/60'
                                     : isLit
@@ -1120,6 +1123,8 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                             title={
                                               isPerhimpunan
                                                 ? 'Perhimpunan (PER)'
+                                                : isRehatSlot
+                                                ? 'REHAT'
                                                 : subj?.name ||
                                                   slot.customActivityName ||
                                                   slot.customLabel
@@ -1129,11 +1134,13 @@ export const ClassTimetableView: React.FC<ClassTimetableViewProps> = ({
                                               ? subj.code || subj.name
                                               : isPerhimpunan
                                               ? 'PER'
+                                              : isRehatSlot
+                                              ? 'REHAT'
                                               : slot.customLabel || 'Aktiviti'}
                                           </span>
                                         </div>
 
-                                        {isPerhimpunan ? null : isCoTeachCard ? (
+                                        {isPerhimpunan || isRehatSlot ? null : isCoTeachCard ? (
                                           slotTeachers.length > 2 ? (
                                             <div
                                               className="mt-1 rounded overflow-hidden border border-indigo-200/90 dark:border-indigo-700/80 bg-gradient-to-br from-sky-50 via-indigo-50/80 to-violet-50 dark:from-indigo-950/60 dark:via-slate-900/80 dark:to-violet-950/50 px-1 py-1"

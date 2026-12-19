@@ -517,7 +517,8 @@ export function generateSmartTimetable(params: {
     if (!existing.locked) continue;
     if (
       existing.id.startsWith('tpl_') ||
-      existing.id.startsWith('lock_')
+      existing.id.startsWith('lock_') ||
+      existing.id.startsWith('special_act_')
     ) {
       continue;
     }
@@ -624,6 +625,82 @@ export function generateSmartTimetable(params: {
   const rotatingGroupBySlotId = new Map<string, string>();
   const rotatingSlotsByGroup = new Map<string, string[]>();
 
+  // 1B. Apply manual Special Activities configured in "Tetapan Aktiviti Khas"
+  if (settings.specialActivities?.enabled) {
+    const validTeacherIds = new Set(teachers.map((t) => t.id));
+    for (const item of settings.specialActivities.items) {
+      const shortLabel = (item.shortCode || item.name).trim();
+      if (!shortLabel || item.classIds.length === 0) continue;
+      const baseName = (item.name || item.shortCode).trim();
+      const targetDays =
+        item.dayIndices.length > 0
+          ? item.dayIndices
+          : Array.from({ length: daysCount }, (_, i) => i);
+      const uniqueTeachers = Array.from(
+        new Set((item.teacherIds ?? []).filter((tid) => validTeacherIds.has(tid)))
+      );
+
+      for (const classId of item.classIds) {
+        if (lockedClassIds.has(classId)) continue;
+        const cls = classMap.get(classId);
+        if (!cls) continue;
+        const track = getTrackForClass(cls.id);
+        const pList = getPeriodsForClass(cls.id);
+        const pInfo = pList[item.slotIndex];
+        if (!pInfo) continue;
+        const timeNote =
+          item.startTime &&
+          item.endTime &&
+          (item.startTime !== pInfo.start || item.endTime !== pInfo.end)
+            ? ` (${item.startTime}–${item.endTime})`
+            : '';
+        const fullActivityName = `${baseName}${timeNote}`;
+
+        for (const d of targetDays) {
+          if (d < 0 || d >= daysCount) continue;
+          const dayLimit = getMaxSlotsForDay(settings, track, d);
+          if (item.slotIndex >= dayLimit) continue;
+          if (classOccupied.get(cls.id)?.has(`${d}_${item.slotIndex}`)) {
+            continue;
+          }
+
+          if (item.teacherMode === 'agihan' && uniqueTeachers.length >= 2) {
+            rotatingTasks.push({
+              groupKey: `special_act__${item.id}__${cls.id}__${item.slotIndex}`,
+              cls,
+              pInfo,
+              dayIndex: d,
+              kind: 'lain_lain',
+              mappingId: '',
+              subjectId: '',
+              customLabel: shortLabel,
+              customActivityName: fullActivityName,
+              pool: uniqueTeachers,
+              fromDayRule: true,
+            });
+          } else {
+            markSlotOccupied({
+              id: `special_act_${item.id}_${cls.id}_${d}_${item.slotIndex}`,
+              classId: cls.id,
+              dayIndex: d,
+              periodIndex: item.slotIndex,
+              mappingId: '',
+              subjectId: '',
+              teacherIds: uniqueTeachers,
+              curriculum: cls.defaultCurriculum,
+              isCoTeaching: uniqueTeachers.length >= 2,
+              locked: true,
+              slotKind: 'lain_lain',
+              customLabel: shortLabel,
+              customActivityName: fullActivityName,
+            });
+            lockedPreservedCount++;
+          }
+        }
+      }
+    }
+  }
+
   // 2. Apply pre-locked template slots configured in "Pratonton Susunan Waktu Harian"
   //    Collect multi-teacher Agihan tasks for Pembentukan Karakter / Kokurikulum to distribute smartly across days
   for (const cls of classes) {
@@ -661,6 +738,22 @@ export function generateSmartTimetable(params: {
               locked: true,
               slotKind: 'perhimpunan',
               customLabel: 'PER',
+            });
+            lockedPreservedCount++;
+          } else if (dayRule.kind === 'rehat') {
+            markSlotOccupied({
+              id: `lock_rehat_${cls.id}_${d}_${pInfo.periodIndex}`,
+              classId: cls.id,
+              dayIndex: d,
+              periodIndex: pInfo.periodIndex,
+              mappingId: '',
+              subjectId: '',
+              teacherIds: [], // REHAT: tanpa tagging guru
+              curriculum: cls.defaultCurriculum,
+              isCoTeaching: false,
+              locked: true,
+              slotKind: 'rehat',
+              customLabel: 'REHAT',
             });
             lockedPreservedCount++;
           } else if (
@@ -1140,7 +1233,10 @@ export function generateSmartTimetable(params: {
         (totalRotatingAssigned.get(chosenTid) ?? 0) + 1
       );
 
-      const slotId = `tpl_rot_${task.kind}_${task.cls.id}_${task.dayIndex}_${task.pInfo.periodIndex}`;
+      const isSpecialAct = task.groupKey.startsWith('special_act__');
+      const slotId = isSpecialAct
+        ? `special_act_rot_${task.cls.id}_${task.dayIndex}_${task.pInfo.periodIndex}`
+        : `tpl_rot_${task.kind}_${task.cls.id}_${task.dayIndex}_${task.pInfo.periodIndex}`;
       markSlotOccupied({
         id: slotId,
         classId: task.cls.id,
